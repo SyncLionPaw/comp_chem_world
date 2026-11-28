@@ -182,9 +182,63 @@ def ensure_env_file(root: Path) -> None:
     )
 
 
-def build_images(root: Path) -> None:
+def base_image_has_python_mirror() -> bool:
+    """True when comp-chem-world-base already bakes the offline Astral CPython mirror."""
+    probe = subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "comp-chem-world-base",
+            "bash",
+            "-lc",
+            'test -d /opt/ccw-python-mirror && test -n "${UV_PYTHON_INSTALL_MIRROR:-}"',
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return probe.returncode == 0
+
+
+def build_images(root: Path, *, force: bool = False) -> None:
+    if not force:
+        has_base = subprocess.run(
+            ["docker", "image", "inspect", "comp-chem-world-base"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        if has_base.returncode == 0 and not base_image_has_python_mirror():
+            report(
+                "BUILD",
+                "comp-chem-world-base lacks /opt/ccw-python-mirror; forcing rebuild so "
+                "task builds do not hit GitHub for uv-managed CPython.",
+                "33",
+            )
+            force = True
     report("BUILD", "Building base images; cached layers will be reused.")
-    subprocess.run(["bash", str(root / "images" / "build.sh")], cwd=root, check=True)
+    cmd = ["bash", str(root / "images" / "build.sh")]
+    if force:
+        cmd.append("-f")
+    subprocess.run(cmd, cwd=root, check=True)
+
+
+def prebuild_heavy_task_images(root: Path) -> None:
+    """Prebuild+pin known-heavy tasks so Harbor does not rebuild them under n>1."""
+    report(
+        "BUILD",
+        "Prebuilding heavy task images and pinning [environment].docker_image "
+        "(skips tags that already exist). This keeps Harbor evals on agents, not Docker/network.",
+        "33",
+    )
+    run_prebuild(root, ["--pin", "--only-missing"])
+    report(
+        "OK",
+        "Heavy task images ready. Pins are local to this checkout "
+        "(clear with: uv run prebuild --unpin-only).",
+        "32",
+    )
 
 
 def harden_reference_permissions(root: Path) -> None:
@@ -218,6 +272,7 @@ def initialize(
     *,
     inputs_only: bool = False,
     subset: Path | None = None,
+    skip_prebuild: bool = False,
 ) -> None:
     prefixes = task_prefixes_from_subset(root, subset) if subset is not None else None
     if inputs_only:
@@ -232,18 +287,38 @@ def initialize(
         report("OK", "Task inputs restored; run 'uv run init' later for Docker and images.", "32")
         return
     build_images(root)
-    report("OK", "Initialization complete; task inputs are ready for repeated evaluations.", "32")
+    if skip_prebuild:
+        report("SETUP", "Skipping heavy task prebuild (--skip-prebuild).", "33")
+    else:
+        prebuild_heavy_task_images(root)
+    report(
+        "OK",
+        "Initialization complete; environments are ready so Harbor runs exercise the agent, "
+        "not first-time image builds.",
+        "32",
+    )
 
 
 def parse_init_arguments(arguments: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="init",
-        description="Restore shared task inputs and prepare the local environment.",
+        description=(
+            "Restore shared task inputs and prepare the local environment "
+            "(base images + heavy task prebuilds)."
+        ),
     )
     parser.add_argument(
         "--inputs-only",
         action="store_true",
         help="Only verify and restore shared wheels/assets; skip Docker, .env, and image builds.",
+    )
+    parser.add_argument(
+        "--skip-prebuild",
+        action="store_true",
+        help=(
+            "Skip prebuilding/pinning heavy task images after base images. "
+            "Not recommended for full Harbor evals (infra failures will dominate)."
+        ),
     )
     parser.add_argument(
         "-s",
@@ -334,12 +409,22 @@ def pack_inputs(root: Path, *, subset: Path | None = None, output: Path | None =
     )
 
 
+def run_prebuild(root: Path, arguments: Sequence[str]) -> None:
+    script = root / "scripts" / "prebuild_task_images.py"
+    subprocess.run([sys.executable, "-I", str(script), *arguments], cwd=root, check=True)
+
+
 def execute(command: str, arguments: Sequence[str] = ()) -> None:
     root = project_root()
     try:
         if command == "init":
             options = parse_init_arguments(arguments)
-            initialize(root, inputs_only=options.inputs_only, subset=options.subset)
+            initialize(
+                root,
+                inputs_only=options.inputs_only,
+                subset=options.subset,
+                skip_prebuild=options.skip_prebuild,
+            )
         elif command == "reset":
             if arguments:
                 raise SystemExit("Usage: uv run reset")
@@ -350,6 +435,8 @@ def execute(command: str, arguments: Sequence[str] = ()) -> None:
         elif command == "pack":
             options = parse_pack_arguments(arguments)
             pack_inputs(root, subset=options.subset, output=options.output)
+        elif command == "prebuild":
+            run_prebuild(root, arguments)
         else:
             raise SystemExit(f"Unknown command: {command}")
     except subprocess.CalledProcessError as error:

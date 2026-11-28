@@ -10,9 +10,9 @@ End users should be able to evaluate **without** rebuilding the offline archive:
 2. Install [uv](https://docs.astral.sh/uv/): `curl -LsSf https://astral.sh/uv/install.sh | sh`
 3. Clone this repo; `cd` into it.
 4. Obtain the offline archive from **AI4EC** (not in git) and place it at **`shared/inputs.tar.zst`** (only path that matters; do not unpack by hand).
-5. Ensure Docker works (`docker info`; Cgroup Version 2), then: **`uv run init`** (full restore). To restore only tasks listed in a job config: **`uv run init -s configs/local-a-selected-20.yaml`**.
+5. Ensure Docker works (`docker info`; Cgroup Version 2), then: **`uv run init`** (restore inputs, rebuild base if it lacks the offline CPython mirror, prebuild+pin heavy task images). Goal: **Harbor should not be the first place a Dockerfile hits the network**. Subset restore: **`uv run init -s configs/local-a-selected-20.yaml`**. Escape hatch only: `uv run init --skip-prebuild`.
 6. Put `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` in `.env` (created from `.env.example` by `init` if missing). Any Anthropic-compatible endpoint works. For LLM-judge tasks (062–067), also set `REWARDKIT_API_KEY` / `REWARDKIT_BASE_URL` / `REWARDKIT_JUDGE` if the judge uses a different gateway (see README). Change the default agent model in `configs/agent.yaml`, or override per run with `-m` / `--base-url` / `--api-key-name`.
-7. Run all local tasks: **`uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y`**; run HPC tasks with **`configs/hpc.yaml -c configs/agent.yaml`**.
+7. Run all local tasks: **`uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y`**; run HPC tasks with **`configs/hpc.yaml -c configs/agent.yaml`**. Infra/build exceptions are setup bugs; do not treat them as agent score.
 
 That is the supported onboarding loop. Human-oriented copy lives in `README.md`; keep both in sync when the path changes.
 
@@ -22,7 +22,7 @@ That is the supported onboarding loop. Human-oriented copy lives in `README.md`;
 - **Host**: Linux kernel **≥ 6.8** (cgroup v2); validated on Ubuntu 24.04 (`6.8.x`)
 - **Python**: 3.13 (see `.python-version`)
 - **Package manager / build**: `uv` + `uv_build`, src layout under `src/comp_chem_world/`
-- **Entry**: `uv run init` / `reset` / `pack` → `comp_chem_world.cli:command_main`; `uv run harbor` → Harbor CLI, pinned as a dev dependency (`harbor==0.26.0` in `[dependency-groups]`)
+- **Entry**: `uv run init` / `reset` / `pack` / `prebuild` → `comp_chem_world.cli:command_main`; `uv run harbor` → Harbor CLI, pinned as a dev dependency (`harbor==0.26.0` in `[dependency-groups]`)
 
 ## Commands
 
@@ -48,6 +48,15 @@ uv run pack -s configs/local-a-selected-20.yaml
 
 # clean restored task inputs while keeping images, results, and the project environment
 uv run reset
+
+# prebuild heavy task images (host proxy + local uv python mirror) and pin Harbor docker_image.
+# Harbor does not pass UV_PYTHON_INSTALL_MIRROR into docker build; without pinning, tasks that
+# `RUN uv python install` hit GitHub and fail under high concurrency.
+# Populate /tmp/ccw-py-mirror with python-build-standalone tarballs when possible.
+uv run prebuild --pin
+uv run prebuild -s configs/local-qwen-build-retry.yaml --pin
+uv run prebuild --tasks 109,138,198 --pin
+uv run prebuild --unpin-only -s configs/local-qwen-build-retry.yaml
 
 # run all local tasks (after init + .env)
 uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y
@@ -100,8 +109,9 @@ AGENTS.md              # this file
 - Preserve both ARM64 and x86_64 dependency variants when migrating tasks. Store both wheels in the shared store, include both hashes in pip locks, and select Conda manifests and local binaries by host architecture; do not replace one architecture with the other.
 - Do not use Git LFS by default. Only use it when you understand which files are covered by `.gitattributes`, where the LFS objects are stored, how collaborators and CI will retrieve them, and how migration or removal affects existing pointers. If any of that is unclear, do not enable Git LFS, run `git lfs install`, or add LFS-tracked files; use the repository's shared asset-store workflow instead.
 - Maintain the paper/task index in `docs/benchmarks/README.md` and the 28 preserved bench Markdown files in `docs/benchmarks/` when imported bench tasks change. Bench 17 has no paper common to every task: its MACE-OFF23 citation applies only to Task 110.
-- Build base images from `images/`: `bash images/build.sh` or `bash images/build.sh -f` (pass host `http_proxy`/`https_proxy` so downloads work). `images/base/uv` and `images/base/codex.tgz` are downloaded by `build.sh` (host-arch-matched; stamps in `uv.arch` / `codex.stamp`) when missing and are gitignored.
-- Image chain: `ubuntu:24.04` → `comp-chem-world-base` (Python, uv, pytest, Claude Code) → `comp-chem-world-base-chem` (+ ase, rdkit in `/app/.venv`). Task Dockerfiles `FROM` one of these; there is no separate Claude image.
+- Build base images from `images/`: `bash images/build.sh` or `bash images/build.sh -f` (pass host `http_proxy`/`https_proxy` so downloads work). `images/base/uv`, `images/base/codex.tgz`, and `images/base/python-standalone/` are downloaded by `build.sh` (host-arch-matched; stamps in `uv.arch` / `codex.stamp` / `python-standalone.stamp`) when missing and are gitignored. Versions listed in `images/base/python-standalone.manifest` are installed into the base image with `UV_PYTHON_INSTALL_MIRROR=file:///opt/ccw-python-mirror` so task Dockerfiles that `uv python install` / `uv venv --python` do not hit GitHub at Harbor build time. Optional: seed from `CCW_PYTHON_MIRROR_DIR` (same layout as the Astral release tags).
+- Image chain: `ubuntu:24.04` → `comp-chem-world-base` (system Python, uv-managed 3.9.25/3.11.x/3.12.12, pytest, Claude Code, Codex) → `comp-chem-world-base-chem` (+ ase, rdkit in `/app/.venv`). Task Dockerfiles `FROM` one of these; there is no separate Claude image.
+- Offline `shared/inputs.tar.zst` covers **wheels + scientific assets**, not Astral CPython tarballs; those ride with the base image (above) or `uv run prebuild --pin` for already-built task tags.
 - HPC connectivity image (separate, credential-bearing): after `comp-chem-world-base` exists, `cp images/connectivity/hpc.toml.example images/connectivity/hpc.toml`, fill host/user/key, then `bash images/connectivity/build.sh` → tag `compchembench-connectivity:hpc` (use `--platform linux/amd64` for `:hpc-amd64`). Bakes `/root/.ssh/` (alias `hpc`) and `/app/AGENTS.md` (stay-in-lane + unique `~/submit-jobs/<task>-<utc>-<rand>/` rules). Prefer a cluster account restricted to that job tree when operators can provide one (`authorized_keys` restrict/command=, or a dedicated home). Never commit `hpc.toml` or `images/connectivity/ssh/`.
 - Local tasks use `comp-chem-world-base`; HPC/cluster tasks `FROM` or `COPY --from` `compchembench-connectivity:hpc`. Do not replace that image with a credential-free base without checking the task's execution model.
 - Claude Code version is pinned in two places that must stay equal: `CLAUDE_CODE_VERSION` in `images/build.sh` and `kwargs.version` in Claude Code agent configs. When they match, Harbor reuses the preinstalled binary.

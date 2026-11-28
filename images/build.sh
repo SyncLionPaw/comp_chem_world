@@ -55,6 +55,46 @@ ensure_codex() {
     echo "$stamp" > "$DIR/base/codex.stamp"
 }
 
+ensure_python_standalone() {
+    local host_arch release_arch manifest stamp_file stamp line ver tag fname url dest
+    case "$(uname -m)" in
+        x86_64) host_arch="x86_64"; release_arch="x86_64" ;;
+        arm64 | aarch64) host_arch="aarch64"; release_arch="aarch64" ;;
+        *) echo "unsupported host arch for python-standalone: $(uname -m)" >&2; exit 1 ;;
+    esac
+    manifest="$DIR/base/python-standalone.manifest"
+    stamp_file="$DIR/base/python-standalone.stamp"
+    stamp="${host_arch}:$(sha256sum "$manifest" | awk '{print $1}')"
+    if [ -f "$stamp_file" ] && [ "$(cat "$stamp_file")" = "$stamp" ] \
+        && [ -d "$DIR/base/python-standalone" ]; then
+        return
+    fi
+    echo "=== Fetching python-build-standalone (${host_arch}) into base/python-standalone/ ==="
+    rm -rf "$DIR/base/python-standalone"
+    mkdir -p "$DIR/base/python-standalone"
+    while read -r line; do
+        case "$line" in
+            '' | \#*) continue ;;
+        esac
+        ver="${line%% *}"
+        tag="${line##* }"
+        fname="cpython-${ver}+${tag}-${release_arch}-unknown-linux-gnu-install_only_stripped.tar.gz"
+        dest="$DIR/base/python-standalone/${tag}/${fname}"
+        mkdir -p "$(dirname "$dest")"
+        url="https://github.com/astral-sh/python-build-standalone/releases/download/${tag}/${fname}"
+        echo "  <- ${fname}"
+        if [ -n "${CCW_PYTHON_MIRROR_DIR:-}" ] && [ -f "${CCW_PYTHON_MIRROR_DIR}/${tag}/${fname}" ]; then
+            cp -a "${CCW_PYTHON_MIRROR_DIR}/${tag}/${fname}" "$dest"
+            continue
+        fi
+        if ! curl -fL --retry 5 --retry-delay 2 "$url" -o "$dest"; then
+            local ghfast="${CODEX_DOWNLOAD_MIRROR:-https://ghfast.top/}${url}"
+            curl -fL --retry 5 --retry-delay 2 "$ghfast" -o "$dest"
+        fi
+    done <"$manifest"
+    echo "$stamp" >"$stamp_file"
+}
+
 docker_build() {
     local tag="$1"
     local context="$2"
@@ -76,6 +116,7 @@ docker_build() {
 build() {
     ensure_uv
     ensure_codex
+    ensure_python_standalone
 
     echo "=== Current comp-chem-world images ==="
     docker images | grep -E "comp-chem-world|REPOSITORY" || true

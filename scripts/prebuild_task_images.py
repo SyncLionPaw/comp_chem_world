@@ -1,0 +1,435 @@
+#!/usr/bin/env python3
+"""Prebuild Harbor task images with proxy + local uv python mirror, then optionally pin.
+
+Harbor's docker provider does not pass UV_PYTHON_INSTALL_MIRROR / proxy into
+`docker build`, so tasks that `RUN uv python install …` hit GitHub and die under
+n=16. This script builds on the host daemon with `--network=host`, injects the
+mirror into a temporary Dockerfile, tags `ccw-prebuild/<task>:latest`, and can
+write `[environment].docker_image` so Harbor skips the broken rebuild.
+
+Examples:
+  uv run prebuild -s configs/local-qwen-build-retry.yaml --pin
+  uv run prebuild --tasks 109,138,198 --pin
+  uv run prebuild --unpin-only -s configs/local-qwen-build-retry.yaml
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Sequence
+from pathlib import Path
+
+# Tasks known to rebuild CPython from GitHub or otherwise thrash under concurrency.
+# Heavy / flaky under Harbor concurrent build: uv-managed CPython, big conda, known deadlines.
+DEFAULT_TASK_NUMBERS = (
+    42,
+    60,
+    91,
+    109,
+    111,
+    112,
+    113,
+    121,
+    122,
+    138,
+    140,
+    141,
+    142,
+    143,
+    194,
+    195,
+    196,
+    197,
+    198,
+    199,
+    200,
+    201,
+    202,
+    203,
+    204,
+    205,
+    206,
+    207,
+    208,
+    209,
+    210,
+    211,
+    212,
+    213,
+    214,
+    215,
+    240,
+    241,
+    242,
+    243,
+    244,
+    245,
+)
+
+PREBUILD_PREFIX = "ccw-prebuild/"
+ANY_DOCKER_IMAGE_RE = re.compile(r"(?m)^docker_image\s*=\s*.*$")
+CCW_DOCKER_IMAGE_RE = re.compile(r'(?m)^docker_image\s*=\s*"ccw-prebuild/[^"]*"\s*\n?')
+
+
+def project_root() -> Path:
+    for path in (Path.cwd().resolve(), *Path.cwd().resolve().parents):
+        if (path / "pyproject.toml").is_file() and (path / "scripts").is_dir():
+            return path
+    raise SystemExit("Run from within the comp-chem-world repository.")
+
+
+def task_dir_name(task_number: int) -> str:
+    return f"{task_number:03d}-task{task_number:03d}"
+
+
+def prebuild_tag(task_dirname: str) -> str:
+    return f"{PREBUILD_PREFIX}{task_dirname}:latest"
+
+
+def parse_task_numbers(raw: str) -> list[int]:
+    out: list[int] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        out.append(int(part, 10))
+    if not out:
+        raise SystemExit("--tasks produced an empty list")
+    return out
+
+
+def task_numbers_from_config(root: Path, config: Path) -> list[int]:
+    scripts = root / "scripts"
+    sys.path.insert(0, str(scripts))
+    from task_config_paths import task_prefixes_from_config
+
+    path = config if config.is_absolute() else root / config
+    prefixes = task_prefixes_from_config(path)
+    numbers: list[int] = []
+    for prefix in prefixes:
+        name = Path(prefix).name  # 138-task138
+        m = re.fullmatch(r"(\d+)-task\1", name)
+        if not m:
+            raise SystemExit(f"Cannot parse task number from path: {prefix}")
+        numbers.append(int(m.group(1), 10))
+    return numbers
+
+
+def resolve_tasks(root: Path, args: argparse.Namespace) -> list[int]:
+    if args.tasks and args.subset:
+        raise SystemExit("Pass only one of --tasks / -s")
+    if args.tasks:
+        return parse_task_numbers(args.tasks)
+    if args.subset:
+        return task_numbers_from_config(root, args.subset)
+    return list(DEFAULT_TASK_NUMBERS)
+
+
+def ensure_docker() -> None:
+    if shutil.which("docker") is None:
+        raise SystemExit("Docker is required.")
+    subprocess.run(["docker", "info"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def mirror_has_archives(mirror_dir: Path) -> bool:
+    if not mirror_dir.is_dir():
+        return False
+    return any(mirror_dir.glob("*/*.tar.gz")) or any(mirror_dir.glob("**/*.tar.gz"))
+
+
+def start_mirror_server(mirror_dir: Path, port: int) -> subprocess.Popen[str] | None:
+    if not mirror_has_archives(mirror_dir):
+        return None
+    return subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "http.server",
+            str(port),
+            "--bind",
+            "127.0.0.1",
+            "--directory",
+            str(mirror_dir),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+
+
+def inject_mirror_dockerfile(src: Path, dest: Path) -> None:
+    lines: list[str] = []
+    inject = (
+        "ARG UV_PYTHON_INSTALL_MIRROR\n"
+        "ENV UV_PYTHON_INSTALL_MIRROR=${UV_PYTHON_INSTALL_MIRROR}\n"
+    )
+    for line in src.read_text(encoding="utf-8").splitlines(keepends=True):
+        lines.append(line)
+        if line.startswith("FROM "):
+            lines.append(inject)
+    dest.write_text("".join(lines), encoding="utf-8")
+
+
+def pin_docker_image(task_toml: Path, image: str) -> None:
+    text = task_toml.read_text(encoding="utf-8")
+    line = f'docker_image = "{image}"'
+    if ANY_DOCKER_IMAGE_RE.search(text):
+        text = ANY_DOCKER_IMAGE_RE.sub(line, text)
+    elif re.search(r"(?m)^\[environment\]\s*$", text):
+        text = re.sub(
+            r"(?m)^\[environment\]\s*$",
+            f"[environment]\n{line}",
+            text,
+            count=1,
+        )
+    else:
+        text = text.rstrip() + f"\n\n[environment]\n{line}\n"
+    task_toml.write_text(text, encoding="utf-8")
+
+
+def unpin_docker_image(task_toml: Path) -> bool:
+    text = task_toml.read_text(encoding="utf-8")
+    new, n = CCW_DOCKER_IMAGE_RE.subn("", text)
+    if not n:
+        return False
+    new = re.sub(r"\n{3,}", "\n\n", new)
+    task_toml.write_text(new, encoding="utf-8")
+    return True
+
+
+def image_exists(image: str) -> bool:
+    proc = subprocess.run(
+        ["docker", "image", "inspect", image],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def build_one(
+    root: Path,
+    task_number: int,
+    *,
+    proxy: str,
+    mirror_url: str | None,
+    log: Path,
+    only_missing: bool = False,
+) -> bool:
+    dirname = task_dir_name(task_number)
+    context = root / "tasks" / dirname / "environment"
+    dockerfile = context / "Dockerfile"
+    if not dockerfile.is_file():
+        print(f"SKIP {dirname} (no Dockerfile)", flush=True)
+        return True
+
+    image = prebuild_tag(dirname)
+    if only_missing and image_exists(image):
+        print(f"HAVE {image}", flush=True)
+        return True
+    print(f"==== BUILD {dirname} -> {image} ====", flush=True)
+    cmd = [
+        "docker",
+        "build",
+        "--network=host",
+        "--progress=plain",
+        "--tag",
+        image,
+        "--build-arg",
+        f"http_proxy={proxy}",
+        "--build-arg",
+        f"https_proxy={proxy}",
+        "--build-arg",
+        f"HTTP_PROXY={proxy}",
+        "--build-arg",
+        f"HTTPS_PROXY={proxy}",
+    ]
+    tmp_df: Path | None = None
+    try:
+        if mirror_url:
+            tmp = tempfile.NamedTemporaryFile(
+                prefix=f"ccw-df-{dirname}-",
+                suffix=".Dockerfile",
+                delete=False,
+            )
+            tmp_df = Path(tmp.name)
+            tmp.close()
+            inject_mirror_dockerfile(dockerfile, tmp_df)
+            cmd.extend(
+                [
+                    "--build-arg",
+                    f"UV_PYTHON_INSTALL_MIRROR={mirror_url}",
+                    "-f",
+                    str(tmp_df),
+                ]
+            )
+        cmd.append(str(context))
+        env = os.environ.copy()
+        env.update(
+            {
+                "http_proxy": proxy,
+                "https_proxy": proxy,
+                "HTTP_PROXY": proxy,
+                "HTTPS_PROXY": proxy,
+                "ALL_PROXY": proxy,
+            }
+        )
+        if mirror_url:
+            env["UV_PYTHON_INSTALL_MIRROR"] = mirror_url
+        with log.open("a", encoding="utf-8") as fh:
+            fh.write(f"\n==== BUILD {dirname} {time.strftime('%Y-%m-%dT%H:%M:%S')} ====\n")
+            fh.flush()
+            proc = subprocess.run(cmd, cwd=root, env=env, stdout=fh, stderr=subprocess.STDOUT)
+        ok = proc.returncode == 0
+        print(("OK " if ok else "FAIL ") + dirname, flush=True)
+        return ok
+    finally:
+        if tmp_df is not None:
+            tmp_df.unlink(missing_ok=True)
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="prebuild",
+        description=(
+            "Prebuild task Docker images with proxy + uv python mirror, "
+            "optionally pin [environment].docker_image for Harbor."
+        ),
+    )
+    parser.add_argument(
+        "-s",
+        "--subset",
+        type=Path,
+        metavar="CONFIG",
+        help="Harbor job config; prebuild its tasks.path entries",
+    )
+    parser.add_argument(
+        "--tasks",
+        metavar="LIST",
+        help="Comma-separated task numbers (e.g. 109,138,198). Default: known heavy set",
+    )
+    parser.add_argument(
+        "--pin",
+        action="store_true",
+        help="After a successful build, set task.toml docker_image to the prebuild tag",
+    )
+    parser.add_argument(
+        "--unpin-only",
+        action="store_true",
+        help="Only remove ccw-prebuild docker_image pins; do not build",
+    )
+    parser.add_argument(
+        "--skip-build",
+        action="store_true",
+        help="Do not docker build; with --pin, pin existing ccw-prebuild tags",
+    )
+    parser.add_argument(
+        "--only-missing",
+        action="store_true",
+        help="Skip docker build when ccw-prebuild/<task>:latest already exists",
+    )
+    parser.add_argument(
+        "--proxy",
+        default=os.environ.get("CCW_BUILD_PROXY", "http://127.0.0.1:7890"),
+        help="HTTP(S) proxy for docker build (default: CCW_BUILD_PROXY or 127.0.0.1:7890)",
+    )
+    parser.add_argument(
+        "--mirror-dir",
+        type=Path,
+        default=Path(os.environ.get("CCW_PYTHON_MIRROR_DIR", "/tmp/ccw-py-mirror")),
+        help="Directory of python-build-standalone tarballs served to UV_PYTHON_INSTALL_MIRROR",
+    )
+    parser.add_argument(
+        "--mirror-port",
+        type=int,
+        default=int(os.environ.get("CCW_PYTHON_MIRROR_PORT", "8765")),
+        help="Port for the local python mirror HTTP server",
+    )
+    parser.add_argument(
+        "--log",
+        type=Path,
+        default=Path(os.environ.get("CCW_PREBUILD_LOG", "/tmp/ccw-eval-logs/prebuild-task-images.log")),
+        help="Append docker build logs here",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    root = project_root()
+    tasks = resolve_tasks(root, args)
+    args.log.parent.mkdir(parents=True, exist_ok=True)
+
+    if args.unpin_only:
+        cleared = 0
+        for n in tasks:
+            tom = root / "tasks" / task_dir_name(n) / "task.toml"
+            if tom.is_file() and unpin_docker_image(tom):
+                print(f"UNPIN {tom.relative_to(root)}", flush=True)
+                cleared += 1
+        print(f"DONE unpin cleared={cleared}/{len(tasks)}", flush=True)
+        return 0
+
+    if not args.skip_build:
+        ensure_docker()
+
+    mirror_proc: subprocess.Popen[str] | None = None
+    mirror_url: str | None = None
+    try:
+        if not args.skip_build:
+            mirror_proc = start_mirror_server(args.mirror_dir, args.mirror_port)
+            if mirror_proc is not None:
+                time.sleep(0.4)
+                mirror_url = f"http://127.0.0.1:{args.mirror_port}"
+                print(f"python mirror: {mirror_url} (dir={args.mirror_dir})", flush=True)
+            else:
+                print(
+                    f"python mirror missing under {args.mirror_dir}; builds use proxy only",
+                    flush=True,
+                )
+
+        ok = fail = 0
+        for n in tasks:
+            dirname = task_dir_name(n)
+            image = prebuild_tag(dirname)
+            tom = root / "tasks" / dirname / "task.toml"
+            if args.skip_build:
+                built = image_exists(image) if args.pin else True
+                if args.pin and not built:
+                    print(f"MISS {image} (cannot pin)", flush=True)
+            else:
+                built = build_one(
+                    root,
+                    n,
+                    proxy=args.proxy,
+                    mirror_url=mirror_url,
+                    log=args.log,
+                    only_missing=args.only_missing,
+                )
+            if built:
+                ok += 1
+                if args.pin and tom.is_file():
+                    pin_docker_image(tom, image)
+                    print(f"PIN {tom.relative_to(root)} -> {image}", flush=True)
+            else:
+                fail += 1
+        print(f"DONE ok={ok} fail={fail} pin={args.pin}", flush=True)
+        return 0 if fail == 0 else 1
+    finally:
+        if mirror_proc is not None and mirror_proc.poll() is None:
+            mirror_proc.terminate()
+            try:
+                mirror_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                mirror_proc.kill()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

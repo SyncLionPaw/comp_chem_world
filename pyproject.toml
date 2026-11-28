@@ -18,6 +18,7 @@ dependencies = [
 init = "comp_chem_world.cli:command_main"
 reset = "comp_chem_world.cli:command_main"
 pack = "comp_chem_world.cli:command_main"
+prebuild = "comp_chem_world.cli:command_main"
 
 [build-system]
 requires = ["uv_build>=0.12.17,<0.13.0"]

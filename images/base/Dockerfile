@@ -11,6 +11,16 @@ RUN apt-get update && \
 
 COPY uv /usr/local/bin/uv
 
+# Offline Astral python-build-standalone mirror (populated by images/build.sh).
+# Child task builds inherit this ENV so `uv python install` / `uv venv --python`
+# never hit GitHub during Harbor docker build.
+COPY python-standalone/ /opt/ccw-python-mirror/
+ENV UV_PYTHON_INSTALL_MIRROR=file:///opt/ccw-python-mirror \
+    UV_PYTHON_DOWNLOADS=auto
+
+RUN uv python install --offline 3.12.12 3.11.14 3.11.11 3.9.25 \
+    && uv python list | grep -E '3\.(9\.25|11\.(11|14)|12\.12)'
+
 RUN pip3 install --default-timeout=120 --retries=5 --break-system-packages pytest pytest-json-ctrf
 
 # Official native binary (not install.sh / apt npm). Version locked via build-arg.

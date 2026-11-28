@@ -27,7 +27,9 @@ cd comp-chem-world
 mkdir -p shared
 mv /path/to/inputs.tar.zst shared/inputs.tar.zst
 
-# 4. 初始化：同步依赖 → 解包物料 → 恢复任务输入 → 生成 .env → 构建基础镜像
+# 4. 初始化：解包物料 → 恢复任务输入 → 生成 .env → 构建基地镜像
+#    （含离线 CPython mirror）→ 预构建并 pin 重镜像任务
+#    目的：Harbor 评测测的是 agent，而不是第一次 docker build / 访问 GitHub
 uv run init
 
 # 5. 编辑 .env：
@@ -39,7 +41,7 @@ uv run init
 uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y
 ```
 
-`uv run init` 会把 `shared/inputs.tar.zst` 解到 `shared/wheelhouse/` 与 `shared/asset-store/`，再恢复进各任务目录；之后可反复 `uv run harbor …`。默认恢复全部任务输入；加 `-s <job-config.yaml>` 时只 restore 该配置里列出的 tasks（归档路径不变）。恢复后还会去掉 `tasks/*/tests/refs.json` 上的 group/other 写权限（避免 umask 0002 导致独立评分镜像 `prepare` 失败）。
+`uv run init` 会把 `shared/inputs.tar.zst` 解到 `shared/wheelhouse/` 与 `shared/asset-store/`，再恢复进各任务目录；构建/刷新 `comp-chem-world-base`（若缺少 `/opt/ccw-python-mirror` 会强制重建）；并对已知重镜像任务执行 `prebuild --pin --only-missing`。之后可反复 `uv run harbor …`。默认恢复全部任务输入；加 `-s <job-config.yaml>` 时只 restore 该配置里列出的 tasks（归档路径不变）。恢复后还会去掉 `tasks/*/tests/refs.json` 上的 group/other 写权限（避免 umask 0002 导致独立评分镜像 `prepare` 失败）。构建异常应视为环境未就绪，不要当作模型能力分。
 
 ### 常用命令
 

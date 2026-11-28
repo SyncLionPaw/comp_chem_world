@@ -32,6 +32,8 @@ images/base/uv
 images/base/uv.arch
 images/base/codex.tgz
 images/base/codex.stamp
+images/base/python-standalone/
+images/base/python-standalone.stamp
 
 # Harbor job outputs
 jobs/

@@ -25,6 +25,16 @@ uv run harbor run -c configs/environment-oracle.yaml --env-file .env -y
 
 预构建脚本串行构建这 9 个环境，再以 `--network none` 启动 Python 导入/模型加载检查；Harbor 后续构建可以复用同一 daemon 的层缓存。不要在预构建和测评之间清理 Docker 构建缓存。预构建失败时先修环境，不要启动付费模型 trial。
 
+对会在 Dockerfile 里 `uv python install`（打 GitHub）或重镜像易 `context deadline` 的任务，用通用入口预构建并钉死 Harbor 镜像，避免评测时现场 rebuild：
+
+```bash
+uv run prebuild --pin
+# 或只钉失败子集：
+uv run prebuild -s configs/local-qwen-build-retry.yaml --pin
+```
+
+详见 `AGENTS.md` 中 `uv run prebuild`。
+
 Oracle 配置覆盖 8 个提供参考解的任务。061 明确声明 `reference_solution_provided = false`，因此仅做环境冒烟检查，后续仍需检查真实模型运行和 verifier 输出。042 的 verifier 需要有效的 `BENCH07_REVIEW_API_KEY`、`BENCH07_REVIEW_BASE_URL`、`BENCH07_REVIEW_MODEL`；按 `.env.example` 配置后再验证，不要为了通过 oracle 关闭评审。
 
 Oracle 必须无异常、产生数值 reward，并检查是否达到任务预期；有参考解的任务应达到 reward 1。通过后再运行：
