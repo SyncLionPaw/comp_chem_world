@@ -3876,7 +3876,12 @@ def native_main():
     for stale in (harbor_logs / "reward.txt", harbor_logs / "reward.json"):
         try: stale.unlink()
         except FileNotFoundError: pass
-    allowed_review_env = {"API_KEY", "BASE_URL"}
+    allowed_review_env = {
+        "API_KEY", "BASE_URL",
+        "REWARDKIT_API_KEY", "REWARDKIT_BASE_URL", "REWARDKIT_JUDGE",
+        "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_BASE",
+        "LLM_JUDGE_TIMEOUT_SEC",
+    }
     for name in list(os.environ):
         if name not in allowed_review_env and any(token in name.lower() for token in ("key", "token", "secret", "password", "credential", "auth")):
             os.environ.pop(name, None)
@@ -3893,55 +3898,23 @@ def native_main():
         remaining = deadline - time.monotonic()
         if remaining <= 0: raise RuntimeError("native verifier deadline expired before initial grading")
         initial, initial_doc, initial_logs = _native_phase(root / "initial-app", tests, audit / "verifier-logs", app / "final", timeout=remaining, freeze=False)
-        if initial[2] != "REVIEW_REQUIRED":
+        if initial[2] in {"ENV_INVALID", "INFRA_ERROR", "EVAL_ERROR", "VERIFIER_ERROR", "ERROR", "GRADER_INPUT_ERROR"}:
             _native_archive(audit, harbor_logs)
-            _native_sync_logs(initial_logs, harbor_logs, pending=initial[2] == "REVIEW_REQUIRED")
+            _native_sync_logs(initial_logs, harbor_logs, pending=False)
             print((initial_logs / "verification.json").read_text(encoding="utf-8"))
-            return {"PASS":0,"FAIL":1,"ENV_INVALID":2}.get(initial[2],2)
-        task = type("RuntimeTask", (), {"path":context,"paths":type("Paths",(),{"task_dir":context})()})()
-        async def grade_frozen(_image, task_like, run_dir, *, artifact_workspace, answer_mode):
-            task_path = Path(task_like.paths.task_dir if hasattr(task_like,"paths") else task_like.path)
-            logs = Path(run_dir) / "verifier-logs"
-            remaining = deadline - time.monotonic()
-            if remaining <= 0: raise RuntimeError("native verifier deadline expired before frozen regrade")
-            return _native_phase(root / (Path(run_dir).name + "-app"), task_path / "tests", logs,
-                                 Path(artifact_workspace) / "final", timeout=remaining)[0]
-        binding = {"scope":"mounted-tests+public-assets-runtime-view", "refs_sha256":hashlib.sha256((context/"tests"/"refs.json").read_bytes()).hexdigest(),
-                   "public_assets":[{"path":p.relative_to(context/"environment"/"assets").as_posix(),"sha256":hashlib.sha256(p.read_bytes()).hexdigest()} for p in sorted((context/"environment"/"assets").rglob("*")) if p.is_file()]}
-        final, review_audit = asyncio.run(complete_review(task,json.dumps(binding,sort_keys=True),audit,app,initial,grade_in_container=grade_frozen,attempt_id=str(uuid.uuid4()),total_deadline=deadline))
-        (audit / "review-audit.json").write_text(json.dumps(review_audit, ensure_ascii=False, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-        final_logs = Path(review_audit.get("final_logs", ""))
-        source_stage = review_audit.get("source_stage")
-        native_final = review_audit.get("native_final", {})
-        if final[2] in {"PASS", "FAIL"} and final[0] in (0.0, 1.0) and (
-                review_audit.get("stage") == "complete" or
-                (review_audit.get("stage") == "fail" and review_audit.get("native_numeric_failure") and source_stage == "final-grade") or
-                (review_audit.get("stage") == "fail" and source_stage == "initial-confirmation")):
-            _native_archive(audit, harbor_logs)
-            _native_sync_logs(final_logs, harbor_logs)
-            persisted = json.loads((harbor_logs / "verification.json").read_text(encoding="utf-8"))
-            if persisted.get("status") != final[2] or persisted.get("reward") != final[0]:
-                raise RuntimeError("final native report disagrees with the verified result tuple")
-            print((harbor_logs / "verification.json").read_text(encoding="utf-8"))
-            return 0 if final[2] == "PASS" else 1
-        if final[2] in {"ENV_INVALID", "INFRA_ERROR", "EVAL_ERROR", "VERIFIER_ERROR", "ERROR", "GRADER_INPUT_ERROR"}:
-            matching_report = False
-            try:
-                persisted = json.loads((final_logs / "verification.json").read_text(encoding="utf-8"))
-                matching_report = persisted.get("status") == final[2] and persisted.get("reward") == final[0]
-            except (OSError, json.JSONDecodeError, TypeError):
-                pass
-            _native_archive(audit, harbor_logs)
-            if matching_report:
-                _native_sync_logs(final_logs, harbor_logs)
-            else:
-                _native_write_infra(harbor_logs, "native verifier or review infrastructure failed", audit)
-            print((harbor_logs / "verification.json").read_text(encoding="utf-8"))
             return 2
-        # Pending keeps the original grader's genuine REVIEW_REQUIRED report and no reward.txt.
+        if initial[2] not in {"PASS", "FAIL", "REVIEW_REQUIRED"}:
+            raise RuntimeError(f"unsupported native status for dual scoring: {initial[2]!r}")
+        structure = 1.0 if initial[2] in {"REVIEW_REQUIRED", "PASS"} else 0.0
+        try:
+            diagnostic = json.loads((initial_logs / "verification.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            diagnostic = {"status": initial[2], "reward": initial[0]}
+        sys.path.insert(0, str(tests))
+        from dual_score import apply_dual_score
         _native_archive(audit, harbor_logs)
-        _native_sync_logs(initial_logs, harbor_logs, pending=True)
-        print((harbor_logs / "verification.json").read_text(encoding="utf-8"))
+        report = apply_dual_score(app, tests, harbor_logs, structure=structure, diagnostic=diagnostic)
+        print(json.dumps(report, ensure_ascii=False, sort_keys=True))
         return 0
     except Exception as exc:
         _native_archive(audit, harbor_logs)

@@ -1,0 +1,42 @@
+# LLM scientific adjudicator (Harbor RewardKit). Rubric levels; weighted-mean score.
+[judge]
+judge = "anthropic/claude-sonnet-4-5"
+files = ["/app/metrics.json", "/app/report.md"]
+guard = "penalize"
+timeout = 300
+
+[scoring]
+aggregation = "weighted-mean"
+
+[[criterion]]
+name = "short_training_integrity"
+id = "short_training_integrity"
+description = "Criterion `short_training_integrity`. Short-budget training integrity: train-only IDs, stop_batch within 1–20, replayable checkpoint/graph evidence consistent with predictions. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Training provenance missing, over budget, or predictions cannot be tied to a replayable checkpoint.",
+  "Partial training/replay evidence; key budget, seed, or checkpoint–prediction links incomplete.",
+  "Cited evidence supports a budget-compliant short training run with replayable artifacts consistent with submitted predictions.",
+]
+
+[[criterion]]
+name = "independent_error_attribution"
+id = "independent_error_attribution"
+description = "Criterion `independent_error_attribution`. Independent error attribution across candidate, author baselines, and contract metrics/rankings. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Metrics/rankings missing, not recomputable, or do not separate candidate vs baseline errors.",
+  "Some metrics present but rankings, baselines, or attribution claims incomplete or inconsistent.",
+  "Reported metrics support independent attribution of candidate vs declared baselines under the output contract.",
+]
+
+[[criterion]]
+name = "evidence_scoped_route_decision"
+id = "evidence_scoped_route_decision"
+description = "Criterion `evidence_scoped_route_decision`. Route/decision in report.md stays within short-training evidence; no production or blind-generalization overclaim. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Report overclaims generalization/production readiness or omits a scoped route decision.",
+  "Decision present but scope limits or overclaims are only partially addressed.",
+  "Chosen route is justified from the submitted short-training evidence with explicit scope limits.",
+]

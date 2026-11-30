@@ -108,7 +108,7 @@ uv run harbor run --dry-run -c configs/local.yaml -c configs/agent.yaml --env-fi
 
 ### LLM scientific judge（062–067）
 
-部分原 `REVIEW_REQUIRED` 任务用 Harbor **RewardKit** LLM judge 做科学终裁。Judge 在 **separate verifier** 里跑，凭证可与 agent 分开。打分为 `rubric` + `weighted-mean`（0–1 部分分写入 `reward.txt`）。配置见下方「更新说明」，细则与提示词说明见文末同名小节。
+部分原 `REVIEW_REQUIRED` 任务用 Harbor **RewardKit** LLM judge 做科学终裁。Judge 在 **separate verifier** 里跑，凭证可与 agent 分开。062–067 与 042/047/139/140/143 写入多维 `reward.json`：`structure`（交付/数值诊断 0 或 1）与 `science`（rubric `weighted-mean`，0–1）；两路都会跑，不再因结构失败而跳过 judge。配置见下方「更新说明」，细则与提示词说明见文末同名小节。
 
 ## 资源包
 
@@ -200,4 +200,4 @@ uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y
 | 防注入 | 各题 `tests/science/llm_judge/judge.toml` 的 `guard = "penalize"` | 提交物里塞评分指令 → 0 |
 | 科学准则 | 同文件 `[[criterion]]`（`type = "rubric"`） | 真正定宽严；`weighted-mean` 得到 0–1 连续分 |
 
-结构检查失败仍是 `FAIL`/0；judge 成功则 `PASS` 且 `reward.txt` 为部分分。明细见 trial 的 `reward-details.json` / Verifier Logs。改宽严只改该题 `judge.toml` 的 rubric levels / description 即可。
+两路都跑：`structure` 为交付/数值诊断是否通过（0/1），`science` 为 LLM rubric 加权均值（0–1），一并写入 `/logs/verifier/reward.json`（不再合成单标量 `reward.txt`）。缺 judge 凭证仍是 `INFRA_ERROR`。适用任务：062–067、042、047、139、140、143。明细见 trial 的 `reward-details.json` / `verification.json` / Verifier Logs。改宽严只改该题 `tests/llm_judge/judge.toml`（062–067 在 `tests/science/llm_judge/`）的 rubric levels / description 即可。

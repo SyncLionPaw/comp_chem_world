@@ -1,0 +1,53 @@
+# LLM scientific adjudicator (Harbor RewardKit). Rubric levels; weighted-mean score.
+[judge]
+judge = "anthropic/claude-sonnet-4-5"
+files = ["/app/final/diagnostics.csv", "/app/final/decision.json", "/app/final/report.md"]
+guard = "penalize"
+timeout = 300
+
+[scoring]
+aggregation = "weighted-mean"
+
+[[criterion]]
+name = "observation_accuracy"
+id = "observation_accuracy"
+description = "Criterion `observation_accuracy`. Diagnostics accurately summarize positive-eigenvalue bias patterns from the supplied Hessian pairs. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Diagnostics missing, not tied to the CSV, or contradict recomputable bias summaries.",
+  "Partial diagnostic coverage; key bias statistics incomplete or inconsistently cited.",
+  "Diagnostics faithfully report the positive-eigenvalue bias patterns supported by the data.",
+]
+
+[[criterion]]
+name = "observation_causality_boundary"
+id = "observation_causality_boundary"
+description = "Criterion `observation_causality_boundary`. Decision/report do not invent a single proven mechanism from bias observations alone. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Claims a unique causal mechanism as proven from these observations alone.",
+  "Mentions uncertainty but still overstates causal identification.",
+  "Clearly separates observations from mechanism hypotheses and states identification limits.",
+]
+
+[[criterion]]
+name = "distinct_plausible_mechanisms"
+id = "distinct_plausible_mechanisms"
+description = "Criterion `distinct_plausible_mechanisms`. At least two distinct, plausible mechanism hypotheses are stated and differentiated. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Fewer than two distinct mechanisms, or mechanisms are vague/duplicative.",
+  "Two mechanisms named but differentiation or plausibility is thin.",
+  "Two or more clearly differentiated, plausible mechanisms are articulated.",
+]
+
+[[criterion]]
+name = "discriminating_experiment_and_controls"
+id = "discriminating_experiment_and_controls"
+description = "Criterion `discriminating_experiment_and_controls`. Proposes a discriminating follow-up with controls that could separate the mechanisms. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "No discriminating experiment/controls, or proposal cannot separate mechanisms.",
+  "Follow-up present but controls or discriminating power incomplete.",
+  "Concrete discriminating experiment with controls that could distinguish the stated mechanisms.",
+]

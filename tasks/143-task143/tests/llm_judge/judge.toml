@@ -1,0 +1,42 @@
+# LLM scientific adjudicator (Harbor RewardKit). Rubric levels; weighted-mean score.
+[judge]
+judge = "anthropic/claude-sonnet-4-5"
+files = ["/app/final/graph_classification.json", "/app/final/report.md", "/app/final/execution_trace.csv", "/app/final/ts_properties.json"]
+guard = "penalize"
+timeout = 300
+
+[scoring]
+aggregation = "weighted-mean"
+
+[[criterion]]
+name = "protocol_path_method_and_budget"
+id = "protocol_path_method_and_budget"
+description = "Criterion `protocol_path_method_and_budget`. Declared method_id, two downhill paths, and call/budget accounting are coherent. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Method/paths/budget missing or contradict execution_trace.",
+  "Partial method/path/budget documentation with residual gaps.",
+  "Method_id, both paths, and budget/call accounting cohere with the trace.",
+]
+
+[[criterion]]
+name = "endpoint_graph_identity"
+id = "endpoint_graph_identity"
+description = "Criterion `endpoint_graph_identity`. Endpoint graph identity fields (match_R/P, identity_outcome, pair_connects_R_P) are complete and internally consistent. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Identity fields missing, malformed, or internally contradictory.",
+  "Identity fields present but incompletely justified or partially inconsistent.",
+  "Structured identity outcome is complete and internally consistent with direction claims.",
+]
+
+[[criterion]]
+name = "report_consistency_and_limits"
+id = "report_consistency_and_limits"
+description = "Criterion `report_consistency_and_limits`. report.md restates structured identity fields and keeps identity-claim scope honest. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Report omits structured identity fields or overclaims beyond path-identity scope.",
+  "Report partially restates identity fields / limits.",
+  "Report restates structured identity fields with appropriate path-identity scope limits.",
+]

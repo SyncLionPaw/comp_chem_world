@@ -15,6 +15,11 @@ environment_mode = "separate"
 network_mode = "public"
 
 [verifier.env]
+REWARDKIT_API_KEY = "${REWARDKIT_API_KEY:-}"
+REWARDKIT_BASE_URL = "${REWARDKIT_BASE_URL:-}"
+REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-anthropic/claude-sonnet-4-5}"
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY:-}"
+ANTHROPIC_BASE_URL = "${ANTHROPIC_BASE_URL:-}"
 API_KEY = "${API_KEY:-}"
 BASE_URL = "${BASE_URL:-}"
 HTTPS_PROXY = ""

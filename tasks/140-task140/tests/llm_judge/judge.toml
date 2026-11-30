@@ -1,0 +1,53 @@
+# LLM scientific adjudicator (Harbor RewardKit). Rubric levels; weighted-mean score.
+[judge]
+judge = "anthropic/claude-sonnet-4-5"
+files = ["/app/final/report.md", "/app/final/metadata.json", "/app/final/eigenpairs.csv", "/app/final/mode_comparison.csv"]
+guard = "penalize"
+timeout = 300
+
+[scoring]
+aggregation = "weighted-mean"
+
+[[criterion]]
+name = "scope_model_identity_generalization"
+id = "scope_model_identity_generalization"
+description = "Criterion `scope_model_identity_generalization`. Pinned model identity is respected; no global NewtonNet generalization claim from four geometries. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Wrong/missing model identity or overclaims global NewtonNet behavior from this panel.",
+  "Model identity mostly present but scope/generalization limits incomplete.",
+  "Pinned model identity is clear and conclusions stay within the four-geometry scope.",
+]
+
+[[criterion]]
+name = "full_spectrum_overlap_near_degenerate_subspaces"
+id = "full_spectrum_overlap_near_degenerate_subspaces"
+description = "Criterion `full_spectrum_overlap_near_degenerate_subspaces`. Full-spectrum / near-degenerate subspace comparison is evidenced in eigenpairs/mode tables. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Spectrum/subspace comparison missing or not grounded in submitted tables.",
+  "Partial spectrum comparison; near-degenerate handling incomplete.",
+  "Full-spectrum and near-degenerate subspace comparisons are supported by the submitted tables.",
+]
+
+[[criterion]]
+name = "mode_choice_and_bond_response_evidence"
+id = "mode_choice_and_bond_response_evidence"
+description = "Criterion `mode_choice_and_bond_response_evidence`. Mode selection (incl. ID 001 pair) and bond-response discussion are evidenced. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Mode choice/bond response absent or unsupported by mode_comparison evidence.",
+  "Mode discussion present but key pairs or displacement rationale incomplete.",
+  "Selected modes and bond-response claims are justified from the comparison artifacts.",
+]
+
+[[criterion]]
+name = "scope_and_limitations"
+id = "scope_and_limitations"
+description = "Criterion `scope_and_limitations`. Report states sampling/method limits of the Hessian comparison. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "No limitations stated, or limitations contradict the analysis claims.",
+  "Some limits mentioned but incomplete relative to the panel size/method.",
+  "Explicit, appropriate limitations for a small Hessian comparison panel.",
+]

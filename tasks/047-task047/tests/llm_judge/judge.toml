@@ -1,0 +1,42 @@
+# LLM scientific adjudicator (Harbor RewardKit). Rubric levels; weighted-mean score.
+[judge]
+judge = "anthropic/claude-sonnet-4-5"
+files = ["/app/results.csv", "/app/analysis.json", "/app/calculations.py"]
+guard = "penalize"
+timeout = 300
+
+[scoring]
+aggregation = "weighted-mean"
+
+[[criterion]]
+name = "ne_gamma_yh_correctness"
+id = "ne_gamma_yh_correctness"
+description = "Criterion `ne_gamma_yh_correctness`. NE, γ, and Yeh–Hummer ΔD treatment are correct and not double-corrected. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "NE/γ/ΔD missing, algebraically wrong, or double-corrects diffusivity.",
+  "Core quantities present but correction pathway or γ definition incompletely justified.",
+  "NE, γ, and YH correction are consistently derived from the table with a clear non-double-corrected path.",
+]
+
+[[criterion]]
+name = "gamma_gt1_and_units"
+id = "gamma_gt1_and_units"
+description = "Criterion `gamma_gt1_and_units`. Temperature classes (incl. 323/333 K γ>1 expectations), SI units, and correction flags are coherent in CSV+JSON. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Units/flags/temperature classification missing or contradict the computed γ values.",
+  "Partial unit/flag/temperature documentation with residual inconsistencies.",
+  "Units, correction flags, and temperature-class discussion cohere with the reported γ values.",
+]
+
+[[criterion]]
+name = "association_interpretation_limits"
+id = "association_interpretation_limits"
+description = "Criterion `association_interpretation_limits`. γ is not treated as a pairing fraction; γ<1 is not unique ion-pair proof; uncertainty/significance limits are stated. Assign the single best-fitting rubric level. Prefer lower levels when evidence is missing, uncited, or contradictory."
+type = "rubric"
+levels = [
+  "Overclaims pairing fractions/causality from γ or omits uncertainty limits.",
+  "Mentions some limits but leaves pairing/overclaim language partially intact.",
+  "Interpretation stays within γ-as-correlation-factor limits with explicit uncertainty/significance caveats.",
+]

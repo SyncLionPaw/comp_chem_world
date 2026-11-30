@@ -15,7 +15,7 @@ PRIVATE_LOGS = Path(tempfile.mkdtemp(prefix="bench07-private-grade-"))
 os.environ["LOGS"] = str(PRIVATE_LOGS)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from harbor_runtime.review import run_review
+from harbor_runtime.dual_score import apply_dual_score
 from harbor_runtime.pure_helpers import _manifest_outputs, json_hash
 from harbor_runtime.references import normalized_protocol
 
@@ -23,26 +23,6 @@ from harbor_runtime.references import normalized_protocol
 def write_json(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + '\n')
     path.chmod(0o600)
-
-
-def terminal_reward(report):
-    """Infrastructure/pending states never become a scientific zero or pass."""
-    status, reward = report.get('status'), report.get('reward')
-    if status == 'PASS' and reward == 1:
-        return 1
-    if status == 'FAIL' and reward == 0:
-        return 0
-    return None
-
-
-def apply_review(initial, review):
-    """Same necessary-criterion conjunction as each existing private review gate."""
-    result = dict(initial)
-    failed = any(row['verdict'] == 'FAIL' for row in review['criteria'])
-    result.update(status='FAIL' if failed else 'PASS', reward=0 if failed else 1,
-                  review=review, review_sha256=json_hash(review),
-                  grading_route='harbor-native-checks-and-independent-scientific-review')
-    return result
 
 
 def _file_sha256(path):
@@ -167,7 +147,7 @@ def main():
         return report
 
     report = native('native-initial')
-    protocol_bytes, protocol, _ = normalized_protocol(source)
+    _, protocol, _ = normalized_protocol(source)
     reported_manifest = report.get('submission_manifest')
     alias_rows = {row.get('path'): row for row in reported_manifest if isinstance(row, dict)} if isinstance(reported_manifest, list) else {}
     write_json(PRIVATE_LOGS / 'checkpoint-alias-normalization.json', {
@@ -180,40 +160,24 @@ def main():
             for record in alias_records
         ],
     })
-    reward = terminal_reward(report)
+    reward_path.unlink(missing_ok=True)
     if report.get('status') == 'REVIEW_REQUIRED':
-        reward_path.unlink(missing_ok=True)
         before = _manifest_outputs(protocol['expected_outputs'], scoring_app)
         if report.get('submission_manifest') != before or report.get('submission_manifest_sha256') != json_hash(before):
             raise RuntimeError('native manifest does not match collected Harbor artifacts')
         confirmed = native('native-confirmation')
         if confirmed.get('status') != 'REVIEW_REQUIRED' or confirmed.get('submission_manifest') != before:
             raise RuntimeError('native review eligibility changed on confirmation')
-        completed = run_review(tests, scoring_app, logs, source, None, confirmed)
-        if completed is not None:
-            review, invocation = completed
-            if _manifest_outputs(protocol['expected_outputs'], scoring_app) != before:
-                raise RuntimeError('submission changed after review')
-            if (review['protocol_sha256'] != hashlib.sha256(protocol_bytes).hexdigest()
-                    or review['submission_manifest_sha256'] != json_hash(before)):
-                raise RuntimeError('independent review binding mismatch')
-            write_json(logs / 'scientific-review.json', review)
-            write_json(logs / 'judge-invocation.json', invocation)
-            report = apply_review(confirmed, review)
-            reward = terminal_reward(report)
-        else:
-            report = dict(confirmed, reward=None,
-                          review={'reason': 'Independent review is unavailable, inconclusive or invalid; see review-error.json.'})
-    write_json(logs / 'verification.json', report)
-    if reward is None:
-        # Pending review is unscored: do not write a model failure reward.
-        reward_path.unlink(missing_ok=True)
-        write_json(logs / 'reward.json', {'review_required': 1, 'reward': None})
-        print('REVIEW_REQUIRED: independent scientific review remains unresolved; no score')
-        return 0
-    reward_path.write_text(f'{reward}\n')
-    reward_path.chmod(0o600)
-    print(f'{report["status"]}: reward={reward}')
+        report = confirmed
+        structure = 1.0
+    elif report.get('status') == 'FAIL':
+        structure = 0.0
+    elif report.get('status') == 'PASS':
+        structure = 1.0
+    else:
+        raise RuntimeError(f'unsupported native status for dual scoring: {report.get("status")!r}')
+    report = apply_dual_score(scoring_app, tests, logs, structure=structure, diagnostic=report)
+    print(f'{report["status"]}: rewards={report.get("rewards")}')
     return 0
 
 

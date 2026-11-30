@@ -254,38 +254,91 @@ def judge_score(scores: dict) -> float:
 
 
 def adjudicate(app: Path, tests: Path, diagnostic: dict, logs: Path | None = None) -> dict:
-    """Return scoring status; missing API key or judge failure is infrastructure error.
+    """Score delivery (structure) and science (LLM judge) as separate Harbor rewards.
 
-    Successful LLM grading always yields status PASS with a continuous reward in
-    [0, 1] (rubric weighted-mean). Structural diagnostic failures stay FAIL/0.
+    Both paths always run. ``structure`` is 1.0 when delivery/numeric diagnostics
+    pass, else 0.0. ``science`` is the RewardKit rubric weighted-mean in [0, 1].
+    Missing judge credentials remain infrastructure errors (no fake science score).
     """
     preflight_trusted_sources(app, tests)
-    if diagnostic.get("status") == "FAIL":
-        return {**diagnostic, "status": "FAIL", "reward": 0.0}
-    if diagnostic.get("status") != "REVIEW_REQUIRED":
+    diag_status = diagnostic.get("status")
+    if diag_status not in {"FAIL", "REVIEW_REQUIRED"}:
         raise RuntimeError("diagnostic did not return a valid candidate/review status")
+
+    structure = 1.0 if diag_status == "REVIEW_REQUIRED" else 0.0
     protocol = json.loads((tests / "assessment-protocol.json").read_text(encoding="utf-8"))
+    candidate = None
+    candidate_error = None
     try:
         candidate = output_manifest(app, protocol)
     except ValueError as exc:
-        return {**diagnostic, "status": "FAIL", "reward": 0.0, "candidate_error": str(exc)}
+        structure = 0.0
+        candidate_error = str(exc)
+
     judge_logs = logs if logs is not None else Path(os.environ.get("LOGS", "/logs/verifier"))
-    judge = run_llm_judge(app, tests, judge_logs)
-    score = judge_score(judge["scores"])
-    return {
-        **diagnostic,
-        "status": "PASS",
-        "reward": score,
-        "reward_status": "AWARDED",
-        "candidate_manifest": candidate,
-        "scientific_review": {
+    try:
+        judge = run_llm_judge(app, tests, judge_logs)
+        science = judge_score(judge["scores"])
+        scientific_review = {
             "reviewer": "harbor-rewardkit-llm-judge",
             "mode": "rubric-weighted-mean",
             "partial_credit": True,
             "scores": judge["scores"],
             "details": judge["details"],
-        },
+        }
+    except RuntimeError as exc:
+        message = str(exc)
+        if "API_KEY" in message or "required for LLM" in message:
+            raise
+        # Delivery may be incomplete; still record a science dimension of 0.
+        science = 0.0
+        scientific_review = {
+            "reviewer": "harbor-rewardkit-llm-judge",
+            "mode": "rubric-weighted-mean",
+            "partial_credit": True,
+            "error": message,
+            "scores": None,
+            "details": None,
+        }
+
+    result = {
+        **diagnostic,
+        "status": "PASS",
+        "rewards": {"structure": structure, "science": science},
+        "reward_status": "AWARDED",
+        "scientific_review": scientific_review,
     }
+    if candidate is not None:
+        result["candidate_manifest"] = candidate
+    if candidate_error is not None:
+        result["candidate_error"] = candidate_error
+    return result
+
+
+def write_reward_files(logs: Path, result: dict) -> None:
+    """Write Harbor multi-reward JSON; remove scalar reward.txt when multi-key."""
+    reward_txt = logs / "reward.txt"
+    reward_json = logs / "reward.json"
+    rewards = result.get("rewards")
+    if result.get("status") == "PASS" and isinstance(rewards, dict) and rewards:
+        for key, value in rewards.items():
+            if not isinstance(key, str) or not isinstance(value, (int, float)):
+                raise RuntimeError(f"invalid multi-reward entry: {key!r}={value!r}")
+            score = float(value)
+            if score < -1e-9 or score > 1.0 + 1e-9:
+                raise RuntimeError(f"multi-reward {key!r} out of range: {score}")
+        payload = {key: min(1.0, max(0.0, float(value))) for key, value in rewards.items()}
+        reward_json.write_text(
+            json.dumps(payload, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8"
+        )
+        reward_txt.unlink(missing_ok=True)
+        return
+    if result.get("status") in {"PASS", "FAIL"} and isinstance(result.get("reward"), (int, float)):
+        reward_txt.write_text(f"{float(result['reward']):.6g}\n", encoding="utf-8")
+        reward_json.unlink(missing_ok=True)
+        return
+    reward_txt.unlink(missing_ok=True)
+    reward_json.unlink(missing_ok=True)
 
 
 def run_case(app: Path, tests: Path, logs: Path) -> int:
@@ -308,10 +361,6 @@ def run_case(app: Path, tests: Path, logs: Path) -> int:
     (logs / "report.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8"
     )
-    reward = logs / "reward.txt"
-    if result.get("status") in {"PASS", "FAIL"} and isinstance(result.get("reward"), (int, float)):
-        reward.write_text(f"{float(result['reward']):.6g}\n", encoding="utf-8")
-    elif reward.exists():
-        reward.unlink()
+    write_reward_files(logs, result)
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
     return code
