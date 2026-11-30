@@ -33,7 +33,7 @@ RUN test -n "${CLAUDE_CODE_VERSION}" \
          arm64) pkg="claude-code-linux-arm64" ;; \
          *) echo "unsupported arch=${arch}"; exit 1 ;; \
        esac \
-    && curl -fsSL \
+    && curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors -C - \
          "https://registry.npmjs.org/@anthropic-ai/${pkg}/-/${pkg}-${CLAUDE_CODE_VERSION}.tgz" \
          -o /tmp/claude.tgz \
     && tar -xzf /tmp/claude.tgz -C /tmp \

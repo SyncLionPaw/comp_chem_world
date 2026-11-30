@@ -10,7 +10,7 @@ End users should be able to evaluate **without** rebuilding the offline archive:
 2. Install [uv](https://docs.astral.sh/uv/): `curl -LsSf https://astral.sh/uv/install.sh | sh`
 3. Clone this repo; `cd` into it.
 4. Obtain the offline archive from **AI4EC** (not in git) and place it at **`shared/inputs.tar.zst`** (only path that matters; do not unpack by hand).
-5. Ensure Docker works (`docker info`; Cgroup Version 2), then: **`uv run init`** (restore inputs, rebuild base if it lacks the offline CPython mirror, prebuild+pin heavy task images). Goal: **Harbor should not be the first place a Dockerfile hits the network**. Subset restore: **`uv run init -s configs/local-a-selected-20.yaml`**. Escape hatch only: `uv run init --skip-prebuild`.
+5. Ensure Docker works (`docker info`; Cgroup Version 2), then: **`uv run init`** (restore inputs, rebuild base if it lacks the offline CPython mirror, prebuild+pin images for `configs/local.yaml` with `--only-missing`). Goal: **Harbor should not be the first place a Dockerfile hits the network**. Subset restore: **`uv run init -s configs/local-a-selected-20.yaml`**. Escape hatch only: `uv run init --skip-prebuild`.
 6. Put `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` in `.env` (created from `.env.example` by `init` if missing). Any Anthropic-compatible endpoint works. For LLM-judge tasks (062–067), also set `REWARDKIT_API_KEY` / `REWARDKIT_BASE_URL` / `REWARDKIT_JUDGE` if the judge uses a different gateway (see README). Change the default agent model in `configs/agent.yaml`, or override per run with `-m` / `--base-url` / `--api-key-name`.
 7. Run all local tasks: **`uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y`**; run HPC tasks with **`configs/hpc.yaml -c configs/agent.yaml`**. Infra/build exceptions are setup bugs; do not treat them as agent score.
 
@@ -49,9 +49,10 @@ uv run pack -s configs/local-a-selected-20.yaml
 # clean restored task inputs while keeping images, results, and the project environment
 uv run reset
 
-# prebuild heavy task images (host proxy + local uv python mirror) and pin Harbor docker_image.
+# prebuild heavy task images (optional host proxy + local uv python mirror) and pin Harbor docker_image.
 # Harbor does not pass UV_PYTHON_INSTALL_MIRROR into docker build; without pinning, tasks that
 # `RUN uv python install` hit GitHub and fail under high concurrency.
+# Proxy: only if set — CCW_BUILD_PROXY or https_proxy/http_proxy (no hardcoded port).
 # Populate /tmp/ccw-py-mirror with python-build-standalone tarballs when possible.
 uv run prebuild --pin
 uv run prebuild -s configs/local-qwen-build-retry.yaml --pin

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Prebuild Harbor task images with proxy + local uv python mirror, then optionally pin.
+"""Prebuild Harbor task images with optional proxy + local uv python mirror, then pin.
 
 Harbor's docker provider does not pass UV_PYTHON_INSTALL_MIRROR / proxy into
 `docker build`, so tasks that `RUN uv python install …` hit GitHub and die under
 n=16. This script builds on the host daemon with `--network=host`, injects the
 mirror into a temporary Dockerfile, tags `ccw-prebuild/<task>:latest`, and can
 write `[environment].docker_image` so Harbor skips the broken rebuild.
+
+Proxy is never assumed: use `--proxy`, `CCW_BUILD_PROXY`, or the process
+`https_proxy`/`http_proxy`; otherwise builds use the direct network.
 
 Examples:
   uv run prebuild -s configs/local-qwen-build-retry.yaml --pin
@@ -93,43 +96,48 @@ def prebuild_tag(task_dirname: str) -> str:
     return f"{PREBUILD_PREFIX}{task_dirname}:latest"
 
 
-def parse_task_numbers(raw: str) -> list[int]:
-    out: list[int] = []
+def parse_task_dirs(raw: str) -> list[str]:
+    """Accept comma-separated task numbers (109) and/or directory names (000-hello)."""
+    out: list[str] = []
     for part in raw.split(","):
         part = part.strip()
         if not part:
             continue
-        out.append(int(part, 10))
+        if re.fullmatch(r"\d+", part):
+            out.append(task_dir_name(int(part, 10)))
+        else:
+            out.append(Path(part).name)
     if not out:
         raise SystemExit("--tasks produced an empty list")
     return out
 
 
-def task_numbers_from_config(root: Path, config: Path) -> list[int]:
+def task_dirs_from_config(root: Path, config: Path) -> list[str]:
     scripts = root / "scripts"
     sys.path.insert(0, str(scripts))
     from task_config_paths import task_prefixes_from_config
 
     path = config if config.is_absolute() else root / config
     prefixes = task_prefixes_from_config(path)
-    numbers: list[int] = []
+    dirs: list[str] = []
     for prefix in prefixes:
-        name = Path(prefix).name  # 138-task138
-        m = re.fullmatch(r"(\d+)-task\1", name)
-        if not m:
-            raise SystemExit(f"Cannot parse task number from path: {prefix}")
-        numbers.append(int(m.group(1), 10))
-    return numbers
+        name = Path(prefix).name
+        task_root = root / "tasks" / name
+        if not (task_root / "environment" / "Dockerfile").is_file():
+            print(f"SKIP {name} (no Dockerfile)", flush=True)
+            continue
+        dirs.append(name)
+    return dirs
 
 
-def resolve_tasks(root: Path, args: argparse.Namespace) -> list[int]:
+def resolve_task_dirs(root: Path, args: argparse.Namespace) -> list[str]:
     if args.tasks and args.subset:
         raise SystemExit("Pass only one of --tasks / -s")
     if args.tasks:
-        return parse_task_numbers(args.tasks)
+        return parse_task_dirs(args.tasks)
     if args.subset:
-        return task_numbers_from_config(root, args.subset)
-    return list(DEFAULT_TASK_NUMBERS)
+        return task_dirs_from_config(root, args.subset)
+    return [task_dir_name(n) for n in DEFAULT_TASK_NUMBERS]
 
 
 def ensure_docker() -> None:
@@ -214,16 +222,31 @@ def image_exists(image: str) -> bool:
     return proc.returncode == 0
 
 
+def resolve_build_proxy(explicit: str | None = None) -> str | None:
+    """Proxy for docker build: --proxy, else CCW_BUILD_PROXY, else http(s)_proxy. No hardcoded port."""
+    for value in (
+        explicit,
+        os.environ.get("CCW_BUILD_PROXY"),
+        os.environ.get("https_proxy"),
+        os.environ.get("HTTPS_PROXY"),
+        os.environ.get("http_proxy"),
+        os.environ.get("HTTP_PROXY"),
+        os.environ.get("ALL_PROXY"),
+    ):
+        if value and value.strip():
+            return value.strip()
+    return None
+
+
 def build_one(
     root: Path,
-    task_number: int,
+    dirname: str,
     *,
-    proxy: str,
+    proxy: str | None,
     mirror_url: str | None,
     log: Path,
     only_missing: bool = False,
 ) -> bool:
-    dirname = task_dir_name(task_number)
     context = root / "tasks" / dirname / "environment"
     dockerfile = context / "Dockerfile"
     if not dockerfile.is_file():
@@ -242,15 +265,20 @@ def build_one(
         "--progress=plain",
         "--tag",
         image,
-        "--build-arg",
-        f"http_proxy={proxy}",
-        "--build-arg",
-        f"https_proxy={proxy}",
-        "--build-arg",
-        f"HTTP_PROXY={proxy}",
-        "--build-arg",
-        f"HTTPS_PROXY={proxy}",
     ]
+    if proxy:
+        cmd.extend(
+            [
+                "--build-arg",
+                f"http_proxy={proxy}",
+                "--build-arg",
+                f"https_proxy={proxy}",
+                "--build-arg",
+                f"HTTP_PROXY={proxy}",
+                "--build-arg",
+                f"HTTPS_PROXY={proxy}",
+            ]
+        )
     tmp_df: Path | None = None
     try:
         if mirror_url:
@@ -272,15 +300,16 @@ def build_one(
             )
         cmd.append(str(context))
         env = os.environ.copy()
-        env.update(
-            {
-                "http_proxy": proxy,
-                "https_proxy": proxy,
-                "HTTP_PROXY": proxy,
-                "HTTPS_PROXY": proxy,
-                "ALL_PROXY": proxy,
-            }
-        )
+        if proxy:
+            env.update(
+                {
+                    "http_proxy": proxy,
+                    "https_proxy": proxy,
+                    "HTTP_PROXY": proxy,
+                    "HTTPS_PROXY": proxy,
+                    "ALL_PROXY": proxy,
+                }
+            )
         if mirror_url:
             env["UV_PYTHON_INSTALL_MIRROR"] = mirror_url
         with log.open("a", encoding="utf-8") as fh:
@@ -313,7 +342,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--tasks",
         metavar="LIST",
-        help="Comma-separated task numbers (e.g. 109,138,198). Default: known heavy set",
+        help=(
+            "Comma-separated task numbers and/or directory names "
+            "(e.g. 109,138,000-hello). Default: known heavy set"
+        ),
     )
     parser.add_argument(
         "--pin",
@@ -337,8 +369,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--proxy",
-        default=os.environ.get("CCW_BUILD_PROXY", "http://127.0.0.1:7890"),
-        help="HTTP(S) proxy for docker build (default: CCW_BUILD_PROXY or 127.0.0.1:7890)",
+        default=None,
+        help=(
+            "HTTP(S) proxy for docker build. Default: CCW_BUILD_PROXY, else "
+            "https_proxy/http_proxy from the environment; omit for direct network."
+        ),
     )
     parser.add_argument(
         "--mirror-dir",
@@ -364,26 +399,31 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     root = project_root()
-    tasks = resolve_tasks(root, args)
+    task_dirs = resolve_task_dirs(root, args)
     args.log.parent.mkdir(parents=True, exist_ok=True)
 
     if args.unpin_only:
         cleared = 0
-        for n in tasks:
-            tom = root / "tasks" / task_dir_name(n) / "task.toml"
+        for dirname in task_dirs:
+            tom = root / "tasks" / dirname / "task.toml"
             if tom.is_file() and unpin_docker_image(tom):
                 print(f"UNPIN {tom.relative_to(root)}", flush=True)
                 cleared += 1
-        print(f"DONE unpin cleared={cleared}/{len(tasks)}", flush=True)
+        print(f"DONE unpin cleared={cleared}/{len(task_dirs)}", flush=True)
         return 0
 
     if not args.skip_build:
         ensure_docker()
 
+    proxy = resolve_build_proxy(args.proxy)
     mirror_proc: subprocess.Popen[str] | None = None
     mirror_url: str | None = None
     try:
         if not args.skip_build:
+            if proxy:
+                print(f"build proxy: {proxy}", flush=True)
+            else:
+                print("build proxy: (none; direct network)", flush=True)
             mirror_proc = start_mirror_server(args.mirror_dir, args.mirror_port)
             if mirror_proc is not None:
                 time.sleep(0.4)
@@ -391,13 +431,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"python mirror: {mirror_url} (dir={args.mirror_dir})", flush=True)
             else:
                 print(
-                    f"python mirror missing under {args.mirror_dir}; builds use proxy only",
+                    f"python mirror missing under {args.mirror_dir}; "
+                    "uv python install may hit the network",
                     flush=True,
                 )
 
+        print(f"prebuild targets: {len(task_dirs)}", flush=True)
         ok = fail = 0
-        for n in tasks:
-            dirname = task_dir_name(n)
+        for dirname in task_dirs:
             image = prebuild_tag(dirname)
             tom = root / "tasks" / dirname / "task.toml"
             if args.skip_build:
@@ -407,8 +448,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 built = build_one(
                     root,
-                    n,
-                    proxy=args.proxy,
+                    dirname,
+                    proxy=proxy,
                     mirror_url=mirror_url,
                     log=args.log,
                     only_missing=args.only_missing,

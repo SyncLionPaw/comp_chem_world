@@ -225,17 +225,28 @@ def build_images(root: Path, *, force: bool = False) -> None:
 
 
 def prebuild_heavy_task_images(root: Path) -> None:
-    """Prebuild+pin known-heavy tasks so Harbor does not rebuild them under n>1."""
+    """Prebuild+pin task images so Harbor does not rebuild them under n>1.
+
+    Prefer the full local job set (`configs/local.yaml`) when present; otherwise
+    the script's default heavy list. Skips tags that already exist.
+    """
+    local_cfg = root / "configs" / "local.yaml"
+    if local_cfg.is_file():
+        args = ["-s", str(local_cfg.relative_to(root)), "--pin", "--only-missing"]
+        scope = "all local.yaml tasks"
+    else:
+        args = ["--pin", "--only-missing"]
+        scope = "default heavy tasks"
     report(
         "BUILD",
-        "Prebuilding heavy task images and pinning [environment].docker_image "
-        "(skips tags that already exist). This keeps Harbor evals on agents, not Docker/network.",
+        f"Prebuilding+pinning images for {scope} "
+        "(skips tags that already exist). Harbor evals should hit agents, not Docker/network.",
         "33",
     )
-    run_prebuild(root, ["--pin", "--only-missing"])
+    run_prebuild(root, args)
     report(
         "OK",
-        "Heavy task images ready. Pins are local to this checkout "
+        "Task images ready. Pins are local to this checkout "
         "(clear with: uv run prebuild --unpin-only).",
         "32",
     )

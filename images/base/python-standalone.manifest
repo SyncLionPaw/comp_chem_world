@@ -2,7 +2,7 @@
 # images/base/python-standalone/<tag>/. Baked into comp-chem-world-base so
 # task Dockerfiles that `uv python install` / `uv venv --python X` do not hit GitHub.
 # format: <uv-version> <release-tag>
-3.12.12 20251217
-3.11.14 20251217
+3.12.12 20260211
+3.11.14 20260211
 3.11.11 20250317
 3.9.25 20251031
