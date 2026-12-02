@@ -149,7 +149,7 @@ uv run python images/families/build.py amber
 
 `--check-only` checks that every listed task exists and that `dependency_files` are byte-identical across the family. `dependency_superset_files` checks that each task's file is a subset of the context task's file. The build tags the name in `family.toml` (for example `ccw/amber:latest`) with `docker build --network=host`. A host `http_proxy` / `https_proxy` is forwarded as build-args when set.
 
-Adding a family does not switch existing task Dockerfiles. Point a task at the family tag only on this branch, in that task's `environment.docker_image`, after the image exists locally. Runs on this branch use those local tags instead of rebuilding each task image from scratch.
+Tasks listed in a `family.toml` have `environment/Dockerfile` starting `FROM` that family's tag. The task file only copies that task's inputs and sets task-specific env; the shared install stays in the family image. Build the family image before `uv run prebuild` or a Harbor build of those tasks. Tasks 194 and 196 stay `FROM compchembench-connectivity:hpc` and `COPY --from=ccw/zeolite-nnp:latest` the installed `/opt/zeolite-nnp`, `/opt/uv-python`, and `/opt/zeolite-science` trees, because they still need the HPC image.
 
 ## Python style
 
