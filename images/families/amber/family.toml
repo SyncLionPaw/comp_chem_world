@@ -1,0 +1,9 @@
+image = "ccw/amber:latest"
+context = "tasks/198-task198/environment"
+tasks = ["198-task198", "199-task199", "200-task200", "201-task201", "202-task202", "203-task203"]
+dependency_files = [
+  "environment/assets/runtime/conda-linux64.lock.json",
+  "environment/assets/runtime/conda-linux-aarch64.lock.json",
+  "environment/assets/runtime/install_locked.py",
+  "environment/assets/runtime/check_dependencies.py",
+]

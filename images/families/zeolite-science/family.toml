@@ -1,0 +1,4 @@
+image = "ccw/zeolite-science:latest"
+context = "tasks/193-task193/environment"
+tasks = ["193-task193", "194-task194", "195-task195", "196-task196", "197-task197"]
+dependency_superset_files = ["environment/assets/wheels/python312/SHA256SUMS"]

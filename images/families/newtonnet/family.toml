@@ -1,0 +1,4 @@
+image = "ccw/newtonnet:latest"
+context = "tasks/138-task138/environment"
+tasks = ["138-task138", "140-task140", "141-task141", "142-task142"]
+dependency_files = ["environment/assets/requirements.lock.txt"]

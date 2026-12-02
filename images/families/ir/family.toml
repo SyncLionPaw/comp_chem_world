@@ -1,0 +1,3 @@
+image = "ccw/ir:latest"
+context = "images/families/ir"
+tasks = ["083-task083", "084-task084", "085-task085"]

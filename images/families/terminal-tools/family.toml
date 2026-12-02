@@ -1,0 +1,3 @@
+image = "ccw/terminal-tools:latest"
+context = "tasks/021-task021/environment"
+tasks = ["021-task021", "022-task022", "024-task024", "025-task025", "026-task026"]

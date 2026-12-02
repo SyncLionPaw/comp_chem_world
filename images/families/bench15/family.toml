@@ -1,0 +1,4 @@
+image = "ccw/bench15:latest"
+context = "tasks/096-task096/environment"
+tasks = ["096-task096", "097-task097", "098-task098", "099-task099"]
+dependency_files = ["environment/assets/requirements.lock.txt"]

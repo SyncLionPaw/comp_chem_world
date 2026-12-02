@@ -1,0 +1,7 @@
+image = "ccw/autosolvate:latest"
+context = "tasks/016-task016/environment"
+tasks = ["016-task016", "017-task017"]
+dependency_files = [
+  "environment/assets/vendor/explicit-conda-x86_64.txt",
+  "environment/assets/vendor/explicit-conda-aarch64.txt",
+]

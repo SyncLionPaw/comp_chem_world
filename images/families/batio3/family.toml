@@ -1,0 +1,4 @@
+image = "ccw/batio3:latest"
+context = "tasks/228-task228/environment"
+tasks = ["228-task228", "229-task229", "230-task230", "232-task232", "233-task233"]
+dependency_files = ["environment/assets/wheels/python312/SHA256SUMS"]

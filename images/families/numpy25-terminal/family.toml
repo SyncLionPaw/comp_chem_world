@@ -1,0 +1,3 @@
+image = "ccw/numpy25-terminal:latest"
+context = "tasks/009-task009/environment"
+tasks = ["009-task009", "011-task011", "013-task013", "173-task173", "174-task174", "175-task175", "176-task176", "177-task177", "178-task178"]

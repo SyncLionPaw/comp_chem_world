@@ -87,10 +87,11 @@ shared/inputs.tar.zst  # single offline inputs archive (wheels + assets); gitign
 shared/wheelhouse/     # content-addressed, deduplicated offline Python wheels
 shared/asset-store/    # deduplicated large task assets, test inputs, and solution payloads
 scripts/               # repository maintenance helpers
-images/                # shared Docker base images
+images/                # shared Docker base images, plus family parents on this branch
   base/                #   → comp-chem-world-base (Python, uv, pytest, Claude Code)
   chem/                #   → comp-chem-world-base-chem (ase, rdkit)
   connectivity/        #   → compchembench-connectivity:hpc (SSH + /app/AGENTS.md)
+  families/            #   → local task-family parents (this branch only; not merged to main)
   build.sh
 configs/               # canonical Harbor task sets (local, local-a, local-b, hpc) and agent presets; no one-off subset yamls
 jobs/                  # Harbor run outputs (gitignored)
@@ -133,6 +134,22 @@ Configs that belong on `main`:
 - Agent presets: `configs/agent.yaml`, `configs/agents.clear.yaml`, and reusable model presets (`configs/agent-sage-a15.yaml`, `configs/agent-codex-*.yaml`). A preset selects a harness and a model. It is not a task subset.
 
 `local-a` / `local-b` are the supported parallel split, not ad-hoc subsets.
+
+## Self-hosted family images (this branch)
+
+This branch builds shared task-family images locally and runs from those tags. Do not merge it to `main`.
+
+Each family is `images/families/<name>/` with a `Dockerfile` and `family.toml`. The toml records the local image tag, the build context (usually one task's `environment/`), the tasks that share that image, and the dependency files whose hashes must match across those tasks. Dockerfiles `FROM comp-chem-world-base` or `comp-chem-world-base-chem` and install from the task's offline wheels or locks. Restore inputs before building; the context copies files that `uv run init` puts back.
+
+```bash
+uv run python images/families/build.py --list
+uv run python images/families/build.py --check-only
+uv run python images/families/build.py amber
+```
+
+`--check-only` checks that every listed task exists and that `dependency_files` are byte-identical across the family. `dependency_superset_files` checks that each task's file is a subset of the context task's file. The build tags the name in `family.toml` (for example `ccw/amber:latest`) with `docker build --network=host`. A host `http_proxy` / `https_proxy` is forwarded as build-args when set.
+
+Adding a family does not switch existing task Dockerfiles. Point a task at the family tag only on this branch, in that task's `environment.docker_image`, after the image exists locally. Runs on this branch use those local tags instead of rebuilding each task image from scratch.
 
 ## Python style
 

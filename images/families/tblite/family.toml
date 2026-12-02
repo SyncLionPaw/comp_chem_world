@@ -1,0 +1,4 @@
+image = "ccw/tblite:latest"
+context = "tasks/125-task125/environment"
+tasks = ["125-task125", "127-task127", "128-task128", "129-task129"]
+dependency_files = ["environment/assets/requirements.lock.txt"]

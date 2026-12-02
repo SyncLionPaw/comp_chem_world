@@ -1,0 +1,4 @@
+image = "ccw/ihf:latest"
+context = "tasks/089-task089/environment"
+tasks = ["089-task089", "090-task090", "092-task092", "093-task093", "094-task094"]
+dependency_files = ["environment/assets/requirements.lock.txt"]

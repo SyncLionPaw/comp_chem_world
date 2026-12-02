@@ -1,0 +1,4 @@
+image = "ccw/co2:latest"
+context = "tasks/240-task240/environment"
+tasks = ["240-task240", "241-task241", "242-task242", "243-task243", "244-task244", "245-task245"]
+dependency_files = ["environment/assets/wheels/python312/SHA256SUMS"]

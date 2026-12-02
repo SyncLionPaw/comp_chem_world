@@ -1,0 +1,3 @@
+image = "ccw/numpy-pytest:latest"
+context = "tasks/063-task063/environment"
+tasks = ["063-task063", "064-task064", "065-task065", "066-task066", "067-task067"]

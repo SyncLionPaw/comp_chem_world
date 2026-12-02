@@ -1,0 +1,4 @@
+image = "ccw/zeolite-nnp:latest"
+context = "tasks/194-task194/environment"
+tasks = ["194-task194", "196-task196"]
+dependency_files = ["environment/assets/wheels/nnp-requirements.lock.txt"]
