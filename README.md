@@ -41,7 +41,7 @@ uv run init
 #    （任意 Anthropic 兼容端点均可）
 
 # 6. 全量 local 测评（任务集 + agent 两份配置一起传）
-uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y
+uv run harbor run -c configs/local.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y
 ```
 
 `uv run init` 会把 `shared/inputs.tar.zst` 解到 `shared/wheelhouse/` 与 `shared/asset-store/`，再恢复进各任务目录；构建/刷新 `comp-chem-world-base`（若缺少 `/opt/ccw-python-mirror` 会强制重建）；接着构建全部 `ccw/<family>:latest`（已有标签跳过，`zeolite-science` 先于 `zeolite-nnp`）；再预构建并 pin 这些家族对应的题目镜像（`ccw/<task>:latest`）。之后可反复 `uv run harbor …`。`uv run init --upload <仓库>` 把这批家族镜像和题目镜像推到仓库；`uv run init --pull <仓库>` 从仓库拉回同名标签并 pin，不再构建基地镜像、家族镜像和题目镜像。194 和 196 仍使用本机的 HPC 镜像，init 不构建、不上传、不拉取这两道题的题目镜像。默认恢复全部任务输入；加 `-s <job-config.yaml>` 时只 restore 该配置里列出的 tasks，镜像范围也跟着收窄（归档路径不变）。恢复后还会去掉 `tasks/*/tests/refs.json` 上的 group/other 写权限（避免 umask 0002 导致独立评分镜像 `prepare` 失败）。构建异常应视为环境未就绪，不要当作模型能力分。
@@ -71,7 +71,7 @@ uv run reset
 # HPC / 集群任务（需先构建 connectivity 镜像）
 # cp images/connectivity/hpc.toml.example images/connectivity/hpc.toml  # 填 host/user/key
 # bash images/connectivity/build.sh   # → compchembench-connectivity:hpc
-uv run harbor run -c configs/hpc.yaml -c configs/agent.yaml --env-file .env -y
+uv run harbor run -c configs/hpc.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y
 ```
 
 ## 评测配置
@@ -82,30 +82,25 @@ uv run harbor run -c configs/hpc.yaml -c configs/agent.yaml --env-file .env -y
 | `configs/local-a.yaml` | local 前半：benches 01–18 + `000-hello`（98） |
 | `configs/local-b.yaml` | local 后半：benches 19–38（98） |
 | `configs/hpc.yaml` | HPC / 集群任务（50） |
-| `configs/agent.yaml` | 默认 agent / 模型（与上面任一任务集组合使用） |
+| `configs/agent-codex-mimo.yaml` | Codex agent 模板（复制后改模型；副本不入库） |
 
-`local-a` / `local-b` 按论文（bench）边界前后拆分，合起来等于完整 local 集、互不重叠，方便两人并行。切点不会落在同一篇文章中间。上面这几份是要提交的任务集。临时圈出来的子集（手选清单、构建重试清单）不要放进 `main`。只在本地构建的任务族镜像在分支 `selfhost-build`，也不要合进 `main`。
+`local-a` / `local-b` 按论文（bench）边界前后拆分，合起来等于完整 local 集、互不重叠，方便两人并行。切点不会落在同一篇文章中间。仓库里的 YAML 只有这四份任务集和这一份 Codex 模板。其余 `configs/*.yaml` 被 `.gitignore` 忽略。只在本地构建的任务族镜像在分支 `selfhost-build`，也不要合进 `main`。
 
-默认 agent 为 `claude-code`，默认模型为 `deepseek/deepseek-flash`（在 `configs/agent.yaml`）。凭证统一走 `.env` 的 `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`（任意 Anthropic 兼容网关）。不要提交 `.env`。
+模板用 Codex，模型为 `openai/mimo-v2.6-flash`。凭证走 `.env` 的 `OPENAI_API_KEY` / `OPENAI_BASE_URL`。不要提交 `.env`。
 
 ### 切换模型与 base_url
 
-- **换端点 / key**：改 `.env` 的 `ANTHROPIC_BASE_URL` / `ANTHROPIC_API_KEY`
-- **换默认模型**：改 `configs/agent.yaml` 的 `model_name`
-- **单次覆盖**：用 CLI（先 `agents.clear.yaml` 清掉默认 agent，再传 `-a` / `-m`）
+- **换端点 / key**：改 `.env` 的 `OPENAI_BASE_URL` / `OPENAI_API_KEY`
+- **换模型**：复制 `configs/agent-codex-mimo.yaml`，改 `model_name`。副本已被忽略
+- **单次覆盖**：Harbor CLI 的 `-a` / `-m`
 
 ```bash
 # 换推理端点（本次）
-uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env \
-  --base-url https://your-gateway.example/anthropic -y
-
-# 换模型（本次）
-uv run harbor run -c configs/local.yaml -c configs/agents.clear.yaml \
-  -a claude-code -m anthropic/claude-sonnet-4-5 --ak version=2.1.317 \
-  --api-key-name ANTHROPIC_API_KEY --env-file .env -y
+uv run harbor run -c configs/local.yaml -c configs/agent-codex-mimo.yaml --env-file .env \
+  --base-url https://your-gateway.example/v1 -y
 
 # 先看 Harbor 实际会选用哪套凭证/端点
-uv run harbor run --dry-run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y
+uv run harbor run --dry-run -c configs/local.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y
 ```
 
 ### LLM scientific judge（062–067）
@@ -192,7 +187,7 @@ REWARDKIT_JUDGE=anthropic/claude-sonnet-5-5
 3. 照常跑（务必带 `--env-file .env`）：
 
 ```bash
-uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y
+uv run harbor run -c configs/local.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y
 ```
 
 4. 跑到 062–067 时，verifier 需要能出网（`uvx` 拉 `harbor-rewardkit` + 调 judge API）。缺 key / 模型 id 不对会 `INFRA_ERROR`，不会假 PASS。

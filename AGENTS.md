@@ -11,8 +11,8 @@ End users should be able to evaluate **without** rebuilding the offline archive:
 3. Clone this repo; `cd` into it.
 4. Obtain the offline archive from **AI4EC** (not in git) and place it at **`shared/inputs.tar.zst`** (only path that matters; do not unpack by hand).
 5. Ensure Docker works (`docker info`; Cgroup Version 2), then: **`uv run init`**. That restores inputs, rebuilds base if it lacks the offline CPython mirror, builds every `ccw/<family>` image, then prebuilds and pins the task images that use those families. Goal: **Harbor should not be the first place a family task Dockerfile hits the network**. To skip the local build and take the same images from a registry: **`uv run init --pull <registry>`** (for example `192.168.17.4:5000`). A machine that built them publishes with **`uv run init --upload <registry>`**. Narrow restore: **`uv run init -s configs/local-a.yaml`** (or `configs/local-b.yaml`); the image set follows that subset. A one-off subset file is not committed; see “What stays off main”. Escape hatch only: `uv run init --skip-prebuild` (family images are still built, task images are not). Tasks 194 and 196 stay on the local HPC image and are not built or uploaded by init.
-6. Put `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` in `.env` (created from `.env.example` by `init` if missing). Any Anthropic-compatible endpoint works. For LLM-judge tasks (062–067), also set `REWARDKIT_API_KEY` / `REWARDKIT_BASE_URL` / `REWARDKIT_JUDGE` if the judge uses a different gateway (see README). Change the default agent model in `configs/agent.yaml`, or override per run with `-m` / `--base-url` / `--api-key-name`.
-7. Run all local tasks: **`uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y`**; run HPC tasks with **`configs/hpc.yaml -c configs/agent.yaml`**. Infra/build exceptions are setup bugs; do not treat them as agent score.
+6. Put `OPENAI_API_KEY` and `OPENAI_BASE_URL` in `.env` (created from `.env.example` by `init` if missing). The tracked agent file is the Codex template `configs/agent-codex-mimo.yaml`; copy it for another model. For LLM-judge tasks (062–067), also set `REWARDKIT_API_KEY` / `REWARDKIT_BASE_URL` / `REWARDKIT_JUDGE` if the judge uses a different gateway (see README).
+7. Run all local tasks: **`uv run harbor run -c configs/local.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y`**; run HPC tasks with **`configs/hpc.yaml -c configs/agent-codex-mimo.yaml`**. Infra/build exceptions are setup bugs; do not treat them as agent score.
 
 That is the supported onboarding loop. Human-oriented copy lives in `README.md`; keep both in sync when the path changes.
 
@@ -66,7 +66,7 @@ uv run prebuild --unpin-only --tasks 109,138,198
 # -s <job-config.yaml> is allowed; a one-off list is not committed to main
 
 # run all local tasks (after init + .env)
-uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y
+uv run harbor run -c configs/local.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y
 
 # run Harbor with other args
 uv run harbor run ...
@@ -99,7 +99,7 @@ images/                # shared Docker base images, plus family parents on this 
   connectivity/        #   → compchembench-connectivity:hpc (SSH + /app/AGENTS.md)
   families/            #   → local task-family parents (this branch only; not merged to main)
   build.sh
-configs/               # canonical Harbor task sets (local, local-a, local-b, hpc) and agent presets; no one-off subset yamls
+configs/               # local, local-a, local-b, hpc, plus the Codex template; other yaml files are gitignored
 jobs/                  # Harbor run outputs (gitignored)
 .env.example           # API key template (copy to .env; never commit .env)
 pyproject.toml         # project metadata + deps
@@ -123,7 +123,7 @@ AGENTS.md              # this file
 - HPC connectivity image (separate, credential-bearing): after `comp-chem-world-base` exists, `cp images/connectivity/hpc.toml.example images/connectivity/hpc.toml`, fill host/user/key, then `bash images/connectivity/build.sh` → tag `compchembench-connectivity:hpc` (use `--platform linux/amd64` for `:hpc-amd64`). Bakes `/root/.ssh/` (alias `hpc`) and `/app/AGENTS.md` (stay-in-lane + unique `~/submit-jobs/<task>-<utc>-<rand>/` rules). Prefer a cluster account restricted to that job tree when operators can provide one (`authorized_keys` restrict/command=, or a dedicated home). Never commit `hpc.toml` or `images/connectivity/ssh/`.
 - Tasks listed in a family `FROM ccw/<family>:latest` and only copy that task's inputs. Other local tasks `FROM comp-chem-world-base`. HPC/cluster tasks `FROM` or `COPY --from` `compchembench-connectivity:hpc`. Tasks 194 and 196 stay on that HPC image and copy the installed trees from `ccw/zeolite-nnp:latest`. Do not replace the connectivity image with a credential-free base without checking the task's execution model.
 - Claude Code version is pinned in two places that must stay equal: `CLAUDE_CODE_VERSION` in `images/build.sh` and `kwargs.version` in Claude Code agent configs. When they match, Harbor reuses the preinstalled binary.
-- Codex CLI is also baked into `comp-chem-world-base`: pin `CODEX_VERSION` in `images/build.sh` and `kwargs.version` in `configs/agent-codex-*.yaml` to the same value so Harbor skips the per-trial nvm/npm install.
+- Codex CLI is also baked into `comp-chem-world-base`: pin `CODEX_VERSION` in `images/build.sh` and `kwargs.version` in `configs/agent-codex-mimo.yaml` to the same value so Harbor skips the per-trial nvm/npm install.
 
 
 ## What stays off main
@@ -132,12 +132,12 @@ AGENTS.md              # this file
 
 **Self-hosted family images.** The pipeline that builds shared task-family images and runs from those local tags lives on branch `selfhost-build` (`images/families/<name>/`, `family.toml`, `images/families/build.py`). Do not merge that pipeline onto `main`, and do not switch task Dockerfiles on `main` to those tags. `main` keeps `images/base`, `images/chem`, `images/connectivity`, and per-task Dockerfiles. Harbor on `main` builds those Dockerfiles, or uses tags pinned by `uv run prebuild --pin`.
 
-**Ad-hoc subset job configs.** A Harbor yaml whose purpose is one specific task slice — a hand-picked list, a build-retry list, a follow-up run — is not committed. Keep it on the machine that runs it, or on a working branch other than `main`. `uv run init -s`, `uv run pack -s`, and `uv run prebuild -s` accept such a file; the file itself is not a `main` artifact.
+**Ad-hoc job configs.** Any other `configs/*.yaml` is gitignored: a hand-picked task slice, a build-retry list, a follow-up run, or another agent preset. `uv run init -s`, `uv run pack -s`, and `uv run prebuild -s` still accept such a file.
 
-Configs that belong on `main`:
+Configs that stay tracked:
 
 - Task sets: `configs/local.yaml` (full local), `configs/local-a.yaml` and `configs/local-b.yaml` (paper-boundary halves of that full set; together they cover local with no overlap), `configs/hpc.yaml`.
-- Agent presets: `configs/agent.yaml`, `configs/agents.clear.yaml`, and reusable model presets (`configs/agent-sage-a15.yaml`, `configs/agent-codex-*.yaml`). A preset selects a harness and a model. It is not a task subset.
+- Agent template: `configs/agent-codex-mimo.yaml`. Copy it for another harness or model; the copy stays untracked.
 
 `local-a` / `local-b` are the supported parallel split, not ad-hoc subsets.
 
@@ -174,9 +174,9 @@ This repo is expected to integrate with [Harbor](https://harborframework.com/) f
 - Task verifiers must write a numeric reward to `/logs/verifier/reward.txt` or `/logs/verifier/reward.json`.
 - Prefer absolute paths inside `tests/test.sh`.
 - Local task run shape: `harbor run -p "<path/to/task-or-dataset>" -a "<agent>" -m "<model>"`.
-- Full local job: `harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y`.
-- Full HPC job: `harbor run -c configs/hpc.yaml -c configs/agent.yaml --env-file .env -y`.
-- Default agent/model: `configs/agent.yaml` (override model with clear + `-m`, or edit that file).
+- Full local job: `harbor run -c configs/local.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y`.
+- Full HPC job: `harbor run -c configs/hpc.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y`.
+- Agent template: `configs/agent-codex-mimo.yaml`. Copy it for another model.
 - Check a task's reference solution with the `oracle` agent before running a model against it.
 
 ## Commits

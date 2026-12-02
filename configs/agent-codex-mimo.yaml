@@ -1,3 +1,4 @@
+# Tracked Codex agent template. Copy this file for another model; copies are gitignored.
 # Codex harness + MiMo v2.6 Flash (OpenAI-compatible gateway).
 # Compose with a task config, e.g.:
 #   uv run harbor run -c configs/local.yaml \

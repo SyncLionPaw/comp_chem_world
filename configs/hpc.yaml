@@ -54,5 +54,5 @@ tasks:
   - path: tasks/236-task236
   - path: tasks/237-task237
 
-# Agent lives in configs/agent.yaml — compose with:
-#   uv run harbor run -c configs/hpc.yaml -c configs/agent.yaml --env-file .env -y
+# Agent template is configs/agent-codex-mimo.yaml — compose with:
+#   uv run harbor run -c configs/hpc.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y

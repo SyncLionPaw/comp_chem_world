@@ -41,6 +41,15 @@ jobs/
 # Secrets
 .env
 
+# Harbor configs. Track the four task sets and the Codex agent template.
+configs/*.yaml
+configs/*.yml
+!configs/local.yaml
+!configs/local-a.yaml
+!configs/local-b.yaml
+!configs/hpc.yaml
+!configs/agent-codex-mimo.yaml
+
 # Local / generated
 .DS_Store
 output/
