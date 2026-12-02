@@ -1,4 +1,4 @@
-FROM compchembench-connectivity:hpc
+FROM comp-chem-world-base
 
 # This HPC image bakes the cluster SSH material, so the Agent submits its own
 # GROMACS job through ssh/hpc; no runtime injection from the runner.

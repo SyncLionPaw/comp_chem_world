@@ -1,4 +1,4 @@
-# Full hpc task set. Classification is based on the task environment image/runtime.
+# Hard-task list. These tasks run in the sandbox, on the same base and family images as local tasks.
 job_name: comp-chem-world-hpc
 n_concurrent_trials: 4
 

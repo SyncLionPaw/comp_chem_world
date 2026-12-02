@@ -277,10 +277,10 @@ def family_closure(root: Path, names: list[str]) -> list[str]:
 def family_image_plan(
     root: Path, task_names: set[str] | None
 ) -> tuple[list[str], list[str], list[str]]:
-    """Family names (parents first), task directories, and connectivity tasks left out.
+    """Family names (parents first), task directories, and tasks left out.
 
-    Connectivity task images stay off this set. Their base image holds cluster
-    credentials, so init does not build, push, or pull them.
+    A task whose Dockerfile still starts FROM the old connectivity tag is left
+    out. That image carried cluster credentials and is not part of this set.
     """
     configs = load_family_configs(root)
     selected: list[str] = []

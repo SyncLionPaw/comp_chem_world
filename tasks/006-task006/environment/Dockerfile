@@ -1,4 +1,4 @@
-FROM compchembench-connectivity:hpc
+FROM comp-chem-world-base
 COPY AGENTS.md /app/AGENTS.md
 
 LABEL org.compchemworld.case="case-06-hybrid-end-to-end-barrier" \

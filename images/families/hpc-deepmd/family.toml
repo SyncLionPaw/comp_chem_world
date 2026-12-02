@@ -1,0 +1,6 @@
+image = "ccw/hpc-deepmd:latest"
+context = "tasks/045-task045/environment"
+tasks = ["045-task045", "046-task046"]
+dependency_files = [
+  "environment/requirements.lock.txt",
+]

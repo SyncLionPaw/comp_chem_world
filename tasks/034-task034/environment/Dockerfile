@@ -1,4 +1,4 @@
-FROM compchembench-connectivity:hpc
+FROM comp-chem-world-base
 LABEL org.compchemworld.approved-parent-config-id="sha256:9da94d543f2356fb47463ba00896e611256921a721c31a3eba2ea48a89aff124"
 WORKDIR /app
 COPY AGENTS.md /app/AGENTS.md

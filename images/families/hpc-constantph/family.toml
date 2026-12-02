@@ -1,0 +1,7 @@
+image = "ccw/hpc-constantph:latest"
+context = "tasks/217-task217/environment"
+tasks = ["217-task217", "218-task218", "219-task219", "220-task220", "221-task221"]
+dependency_files = [
+  "environment/assets/requirements.lock.txt",
+  "environment/assets/runtime/native-config-export.patch",
+]

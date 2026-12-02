@@ -1,10 +1,7 @@
-FROM --platform=linux/amd64 compchembench-connectivity:hpc
+FROM ccw/zeolite-nnp:latest
 WORKDIR /app
 
 COPY AGENTS.md /app/AGENTS.md
-COPY --from=ccw/zeolite-nnp:latest /opt/zeolite-nnp /opt/zeolite-nnp
-COPY --from=ccw/zeolite-nnp:latest /opt/uv-python /opt/uv-python
-COPY --from=ccw/zeolite-nnp:latest /opt/zeolite-science /opt/zeolite-science
 
 COPY assets/inputs/ /opt/zeolite-public/inputs/
 COPY assets/public/ /opt/zeolite-public/public/

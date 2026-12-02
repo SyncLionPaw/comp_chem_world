@@ -44,7 +44,7 @@ uv run init
 uv run harbor run -c configs/local.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y
 ```
 
-`uv run init` 会把 `shared/inputs.tar.zst` 解到 `shared/wheelhouse/` 与 `shared/asset-store/`，再恢复进各任务目录；构建/刷新 `comp-chem-world-base`（若缺少 `/opt/ccw-python-mirror` 会强制重建）；接着构建全部 `ccw/<family>:latest`（已有标签跳过，`zeolite-science` 先于 `zeolite-nnp`）；再预构建并 pin 这些家族对应的题目镜像（`ccw/<task>:latest`）。之后可反复 `uv run harbor …`。`uv run init --upload <仓库>` 把这批家族镜像和题目镜像推到仓库；`uv run init --pull <仓库>` 从仓库拉回同名标签并 pin，不再构建基地镜像、家族镜像和题目镜像。194 和 196 仍使用本机的 HPC 镜像，init 不构建、不上传、不拉取这两道题的题目镜像。默认恢复全部任务输入；加 `-s <job-config.yaml>` 时只 restore 该配置里列出的 tasks，镜像范围也跟着收窄（归档路径不变）。恢复后还会去掉 `tasks/*/tests/refs.json` 上的 group/other 写权限（避免 umask 0002 导致独立评分镜像 `prepare` 失败）。构建异常应视为环境未就绪，不要当作模型能力分。
+`uv run init` 会把 `shared/inputs.tar.zst` 解到 `shared/wheelhouse/` 与 `shared/asset-store/`，再恢复进各任务目录；构建/刷新 `comp-chem-world-base`（若缺少 `/opt/ccw-python-mirror` 会强制重建）；接着构建全部 `ccw/<family>:latest`（已有标签跳过，`zeolite-science` 先于 `zeolite-nnp`）；再预构建并 pin 这些家族对应的题目镜像（`ccw/<task>:latest`）。之后可反复 `uv run harbor …`。`uv run init --upload <仓库>` 把这批家族镜像和题目镜像推到仓库；`uv run init --pull <仓库>` 从仓库拉回同名标签并 pin，不再构建基地镜像、家族镜像和题目镜像。`configs/hpc.yaml` 只是难题名单，这些题和 local 一样在沙箱里跑，家族题直接 `FROM ccw/<family>`。默认恢复全部任务输入；加 `-s <job-config.yaml>` 时只 restore 该配置里列出的 tasks，镜像范围也跟着收窄（归档路径不变）。恢复后还会去掉 `tasks/*/tests/refs.json` 上的 group/other 写权限（避免 umask 0002 导致独立评分镜像 `prepare` 失败）。构建异常应视为环境未就绪，不要当作模型能力分。
 
 ### 常用命令
 
@@ -68,9 +68,7 @@ uv run pack -s configs/local-a.yaml
 # 卸下 tasks/ 下已恢复的输入（保留镜像、.env、jobs、共享 store）
 uv run reset
 
-# HPC / 集群任务（需先构建 connectivity 镜像）
-# cp images/connectivity/hpc.toml.example images/connectivity/hpc.toml  # 填 host/user/key
-# bash images/connectivity/build.sh   # → compchembench-connectivity:hpc
+# 难题名单，镜像与 local 相同，在沙箱内运行
 uv run harbor run -c configs/hpc.yaml -c configs/agent-codex-mimo.yaml --env-file .env -y
 ```
 
@@ -81,7 +79,7 @@ uv run harbor run -c configs/hpc.yaml -c configs/agent-codex-mimo.yaml --env-fil
 | `configs/local.yaml` | 全部 local 任务（196，含 `000-hello`） |
 | `configs/local-a.yaml` | local 前半：benches 01–18 + `000-hello`（98） |
 | `configs/local-b.yaml` | local 后半：benches 19–38（98） |
-| `configs/hpc.yaml` | HPC / 集群任务（50） |
+| `configs/hpc.yaml` | 难题名单（50），同样在沙箱内运行 |
 | `configs/agent-codex-mimo.yaml` | Codex agent 模板（复制后改模型；副本不入库） |
 
 `local-a` / `local-b` 按论文（bench）边界前后拆分，合起来等于完整 local 集、互不重叠，方便两人并行。切点不会落在同一篇文章中间。仓库里的 YAML 只有这四份任务集和这一份 Codex 模板。其余 `configs/*.yaml` 被 `.gitignore` 忽略。只在本地构建的任务族镜像在分支 `selfhost-build`，也不要合进 `main`。
@@ -138,7 +136,6 @@ uv run python images/families/build.py --only-missing
 ubuntu:24.04
   └── comp-chem-world-base              # Python、uv、pytest、Claude Code
         ├── comp-chem-world-base-chem   # + ase、rdkit；当前没有题目 FROM 它
-        ├── compchembench-connectivity:hpc
         └── ccw/<family>:latest         # 家族题的共同运行时；题目镜像在其上只复制本题输入
 ```
 
@@ -160,7 +157,7 @@ configs/               # Harbor job 配置（任务集 + agent.yaml）
 
 - 首次 `uv run …` 会按 `uv.lock` 自动创建 `.venv`，一般不必手动 `uv sync`。
 - 磁盘建议预留数十 GB（镜像 + 解包物料）。
-- 缺少 `compchembench-connectivity:hpc` 时，只有 HPC 配置里的任务会失败，local 不受影响。构建：填好 `images/connectivity/hpc.toml` 后执行 `bash images/connectivity/build.sh`。镜像只烘焙 SSH（alias `hpc`）和 `/app/AGENTS.md`；agent 用 SSH 自探集群，作业目录须唯一且勿扫登录节点其它路径。
+- `configs/hpc.yaml` 里的题不另做集群镜像，和 local 共用基地镜像与家族镜像。
 - 仓库约定与维护细节见 [`AGENTS.md`](AGENTS.md)。
 
 ## 更新说明：LLM scientific judge（062–067）

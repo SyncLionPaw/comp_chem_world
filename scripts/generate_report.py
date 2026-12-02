@@ -37,15 +37,20 @@ def task_description(task: Path) -> str:
     return " ".join(description.split())
 
 
+def hpc_task_names() -> set[str]:
+    names: set[str] = set()
+    for line in (ROOT / "configs" / "hpc.yaml").read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("- path:"):
+            names.add(stripped.split("/", 1)[1].strip())
+    return names
+
+
+HPC_TASKS = hpc_task_names()
+
+
 def is_hpc(task: Path) -> bool:
-    suffixes = {".py", ".yaml", ".yml", ".toml", ".sh"}
-    for path in task.rglob("*"):
-        if not path.is_file() or path.stat().st_size > 2 * 1024 * 1024:
-            continue
-        if path.name == "Dockerfile" or path.suffix in suffixes:
-            if "compchembench-connectivity" in path.read_text(encoding="utf-8", errors="ignore"):
-                return True
-    return False
+    return task.name in HPC_TASKS
 
 
 def lfs_inputs(task: Path) -> list[str]:

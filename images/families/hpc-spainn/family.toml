@@ -1,0 +1,7 @@
+image = "ccw/hpc-spainn:latest"
+context = "tasks/164-task164/environment"
+tasks = ["164-task164", "165-task165"]
+dependency_files = [
+  "environment/assets/build/requirements.lock.txt",
+  "environment/assets/build/sources/SPaiNN-461b414a.tar.gz",
+]

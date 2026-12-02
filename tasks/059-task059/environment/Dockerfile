@@ -1,4 +1,4 @@
-FROM compchembench-connectivity:hpc
+FROM comp-chem-world-base
 WORKDIR /app
 COPY AGENTS.md /app/AGENTS.md
 RUN sed -i 's#http://ports.ubuntu.com#https://ports.ubuntu.com#g' /etc/apt/sources.list.d/ubuntu.sources \

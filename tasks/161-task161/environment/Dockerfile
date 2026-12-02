@@ -1,4 +1,4 @@
-FROM compchembench-connectivity:hpc
+FROM comp-chem-world-base
 
 WORKDIR /app
 

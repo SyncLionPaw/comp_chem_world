@@ -1,0 +1,7 @@
+image = "ccw/hpc-soap:latest"
+context = "tasks/236-task236/environment"
+tasks = ["236-task236", "237-task237"]
+dependency_files = [
+  "environment/assets/wheels/python312/SHA256SUMS",
+  "environment/assets/dependencies/system-packages/SHA256SUMS",
+]

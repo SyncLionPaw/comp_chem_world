@@ -1,4 +1,4 @@
-FROM compchembench-connectivity:hpc
+FROM comp-chem-world-base
 
 LABEL org.compchemworld.bench="25_SPaiNN-Nonadiabatic-Dynamics" \
       org.compchemworld.case="case-05" \

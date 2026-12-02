@@ -1,5 +1,5 @@
-FROM compchembench-connectivity:hpc
-RUN apt-get update && apt-get install -y --no-install-recommends tmux=3.4-1ubuntu0.2 asciinema=2.4.0-1 && rm -rf /var/lib/apt/lists/*
+FROM comp-chem-world-base
+RUN apt-get update && apt-get install -y --no-install-recommends tmux=3.4-1ubuntu0.2 asciinema=2.4.0-1 openssh-client && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY AGENTS.md /app/AGENTS.md
 COPY assets/ /app/assets/
@@ -19,7 +19,7 @@ RUN groupadd --gid 10001 researcher \
     && install -d -o root -g root -m 0755 /opt/task7 /var/lib/compchembench/task7 \
     && install -d -o root -g root -m 0700 /trusted/task7 \
     && install -d -o researcher -g researcher -m 0700 /workspace /app/final /home/researcher/.ssh \
-    && test -d /root/.ssh \
+    && install -d -m 0700 /root/.ssh \
     && chown -R root:root /root/.ssh \
     && chmod 0700 /root /root/.ssh \
     && find /root/.ssh -type d -exec chmod 0700 {} + \
