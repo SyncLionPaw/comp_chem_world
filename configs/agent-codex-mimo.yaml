@@ -1,6 +1,6 @@
 # Codex harness + MiMo v2.6 Flash (OpenAI-compatible gateway).
 # Compose with a task config, e.g.:
-#   uv run harbor run -c configs/local-a-selected-20.yaml \
+#   uv run harbor run -c configs/local.yaml \
 #     -c configs/agent-codex-mimo.yaml --env-file .env -y
 #
 # Credentials: OPENAI_API_KEY + OPENAI_BASE_URL in .env

@@ -338,7 +338,7 @@ def parse_init_arguments(arguments: Sequence[str]) -> argparse.Namespace:
         metavar="CONFIG",
         help=(
             "Harbor job config whose tasks.path entries limit restore "
-            "(default: restore all tasks). Example: configs/local-a-selected-20.yaml"
+            "(default: restore all tasks). Example: configs/local-a.yaml"
         ),
     )
     return parser.parse_args(arguments)

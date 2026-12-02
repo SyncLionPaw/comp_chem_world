@@ -331,7 +331,7 @@ def main() -> None:
         "--output",
         type=Path,
         required=True,
-        help="Output archive path (e.g. shared/inputs-local-a-selected-20.tar.zst)",
+        help="Output archive path (e.g. shared/inputs-<config-stem>.tar.zst)",
     )
 
     args = parser.parse_args()

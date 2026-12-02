@@ -11,9 +11,11 @@ Proxy is never assumed: use `--proxy`, `CCW_BUILD_PROXY`, or the process
 `https_proxy`/`http_proxy`; otherwise builds use the direct network.
 
 Examples:
-  uv run prebuild -s configs/local-qwen-build-retry.yaml --pin
+  uv run prebuild --pin
   uv run prebuild --tasks 109,138,198 --pin
-  uv run prebuild --unpin-only -s configs/local-qwen-build-retry.yaml
+  uv run prebuild --unpin-only --tasks 109,138,198
+
+A one-off subset passed with -s is a local file. Do not commit it to main.
 """
 
 from __future__ import annotations

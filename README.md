@@ -52,15 +52,15 @@ uv run harbor run -p tasks/000-hello -a oracle -y
 # 只恢复物料，不构建镜像
 uv run init --inputs-only
 
-# 只恢复某个任务子集（例如 20 题清单）
-uv run init -s configs/local-a-selected-20.yaml
+# 只恢复某个规范任务集（local 的前半或后半）。临时子集清单不要提交
+uv run init -s configs/local-a.yaml
 # 可与 --inputs-only 合用：
-uv run init --inputs-only -s configs/local-a-selected-20.yaml
+uv run init --inputs-only -s configs/local-a.yaml
 
 # 打包离线资源（需完整 store 且未 restore；必要时先 uv run reset）
 uv run pack
-uv run pack -s configs/local-a-selected-20.yaml
-# 子集包默认写到 shared/inputs-local-a-selected-20.tar.zst；对方改名为 shared/inputs.tar.zst 后再 init
+uv run pack -s configs/local-a.yaml
+# 子集包默认写到 shared/inputs-<配置文件名>.tar.zst；对方改名为 shared/inputs.tar.zst 后再 init
 
 # 卸下 tasks/ 下已恢复的输入（保留镜像、.env、jobs、共享 store）
 uv run reset
@@ -78,11 +78,10 @@ uv run harbor run -c configs/hpc.yaml -c configs/agent.yaml --env-file .env -y
 | `configs/local.yaml` | 全部 local 任务（196，含 `000-hello`） |
 | `configs/local-a.yaml` | local 前半：benches 01–18 + `000-hello`（98） |
 | `configs/local-b.yaml` | local 后半：benches 19–38（98） |
-| `configs/local-a-selected-20.yaml` | local-a 的 20 题子集（可配合 `uv run init -s`） |
 | `configs/hpc.yaml` | HPC / 集群任务（50） |
 | `configs/agent.yaml` | 默认 agent / 模型（与上面任一任务集组合使用） |
 
-`local-a` / `local-b` 按论文（bench）边界前后拆分，合起来等于完整 local 集、互不重叠，方便两人并行。切点不会落在同一篇文章中间。
+`local-a` / `local-b` 按论文（bench）边界前后拆分，合起来等于完整 local 集、互不重叠，方便两人并行。切点不会落在同一篇文章中间。上面这几份是要提交的任务集。临时圈出来的子集（手选清单、构建重试清单）不要放进 `main`。只在本地构建的任务族镜像在分支 `selfhost-build`，也不要合进 `main`。
 
 默认 agent 为 `claude-code`，默认模型为 `deepseek/deepseek-flash`（在 `configs/agent.yaml`）。凭证统一走 `.env` 的 `ANTHROPIC_API_KEY` / `ANTHROPIC_BASE_URL`（任意 Anthropic 兼容网关）。不要提交 `.env`。
 

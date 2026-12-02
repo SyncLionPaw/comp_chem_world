@@ -29,8 +29,8 @@ uv run harbor run -c configs/environment-oracle.yaml --env-file .env -y
 
 ```bash
 uv run prebuild --pin
-# 或只钉失败子集：
-uv run prebuild -s configs/local-qwen-build-retry.yaml --pin
+# 或只钉指定题号：
+uv run prebuild --tasks 109,138,198 --pin
 ```
 
 详见 `AGENTS.md` 中 `uv run prebuild`。

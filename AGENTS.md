@@ -10,7 +10,7 @@ End users should be able to evaluate **without** rebuilding the offline archive:
 2. Install [uv](https://docs.astral.sh/uv/): `curl -LsSf https://astral.sh/uv/install.sh | sh`
 3. Clone this repo; `cd` into it.
 4. Obtain the offline archive from **AI4EC** (not in git) and place it at **`shared/inputs.tar.zst`** (only path that matters; do not unpack by hand).
-5. Ensure Docker works (`docker info`; Cgroup Version 2), then: **`uv run init`** (restore inputs, rebuild base if it lacks the offline CPython mirror, prebuild+pin images for `configs/local.yaml` with `--only-missing`). Goal: **Harbor should not be the first place a Dockerfile hits the network**. Subset restore: **`uv run init -s configs/local-a-selected-20.yaml`**. Escape hatch only: `uv run init --skip-prebuild`.
+5. Ensure Docker works (`docker info`; Cgroup Version 2), then: **`uv run init`** (restore inputs, rebuild base if it lacks the offline CPython mirror, prebuild+pin images for `configs/local.yaml` with `--only-missing`). Goal: **Harbor should not be the first place a Dockerfile hits the network**. Narrow restore: **`uv run init -s configs/local-a.yaml`** (or `configs/local-b.yaml`). A one-off subset file is not committed; see “What stays off main”. Escape hatch only: `uv run init --skip-prebuild`.
 6. Put `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` in `.env` (created from `.env.example` by `init` if missing). Any Anthropic-compatible endpoint works. For LLM-judge tasks (062–067), also set `REWARDKIT_API_KEY` / `REWARDKIT_BASE_URL` / `REWARDKIT_JUDGE` if the judge uses a different gateway (see README). Change the default agent model in `configs/agent.yaml`, or override per run with `-m` / `--base-url` / `--api-key-name`.
 7. Run all local tasks: **`uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y`**; run HPC tasks with **`configs/hpc.yaml -c configs/agent.yaml`**. Infra/build exceptions are setup bugs; do not treat them as agent score.
 
@@ -38,13 +38,13 @@ bash images/connectivity/build.sh
 # only verify/restore shared wheels + assets (no Docker / image build)
 uv run init --inputs-only
 
-# restore only tasks listed in a Harbor job config (same inputs.tar.zst; narrower prepare)
-uv run init -s configs/local-a-selected-20.yaml
+# restore only tasks listed in a canonical Harbor job config (same inputs.tar.zst; narrower prepare)
+uv run init -s configs/local-a.yaml
 
 # pack offline inputs (requires a complete, non-restored store: uv run reset first if needed)
 uv run pack
-uv run pack -s configs/local-a-selected-20.yaml
-# -> shared/inputs-local-a-selected-20.tar.zst (recipients rename to shared/inputs.tar.zst)
+uv run pack -s configs/local-a.yaml
+# -> shared/inputs-local-a.tar.zst (recipients rename to shared/inputs.tar.zst)
 
 # clean restored task inputs while keeping images, results, and the project environment
 uv run reset
@@ -55,9 +55,9 @@ uv run reset
 # Proxy: only if set — CCW_BUILD_PROXY or https_proxy/http_proxy (no hardcoded port).
 # Populate /tmp/ccw-py-mirror with python-build-standalone tarballs when possible.
 uv run prebuild --pin
-uv run prebuild -s configs/local-qwen-build-retry.yaml --pin
 uv run prebuild --tasks 109,138,198 --pin
-uv run prebuild --unpin-only -s configs/local-qwen-build-retry.yaml
+uv run prebuild --unpin-only --tasks 109,138,198
+# -s <job-config.yaml> is allowed; a one-off list is not committed to main
 
 # run all local tasks (after init + .env)
 uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y
@@ -92,7 +92,7 @@ images/                # shared Docker base images
   chem/                #   → comp-chem-world-base-chem (ase, rdkit)
   connectivity/        #   → compchembench-connectivity:hpc (SSH + /app/AGENTS.md)
   build.sh
-configs/               # Harbor job configs (task sets in local/hpc/local-a/local-b; agent/model in agent.yaml; compose task set + agent.yaml)
+configs/               # canonical Harbor task sets (local, local-a, local-b, hpc) and agent presets; no one-off subset yamls
 jobs/                  # Harbor run outputs (gitignored)
 .env.example           # API key template (copy to .env; never commit .env)
 pyproject.toml         # project metadata + deps
@@ -118,6 +118,21 @@ AGENTS.md              # this file
 - Claude Code version is pinned in two places that must stay equal: `CLAUDE_CODE_VERSION` in `images/build.sh` and `kwargs.version` in Claude Code agent configs. When they match, Harbor reuses the preinstalled binary.
 - Codex CLI is also baked into `comp-chem-world-base`: pin `CODEX_VERSION` in `images/build.sh` and `kwargs.version` in `configs/agent-codex-*.yaml` to the same value so Harbor skips the per-trial nvm/npm install.
 
+
+## What stays off main
+
+`main` is the supported dataset and the base image chain. Two kinds of local workflow stay off this branch.
+
+**Self-hosted family images.** The pipeline that builds shared task-family images and runs from those local tags lives on branch `selfhost-build` (`images/families/<name>/`, `family.toml`, `images/families/build.py`). Do not merge that pipeline onto `main`, and do not switch task Dockerfiles on `main` to those tags. `main` keeps `images/base`, `images/chem`, `images/connectivity`, and per-task Dockerfiles. Harbor on `main` builds those Dockerfiles, or uses tags pinned by `uv run prebuild --pin`.
+
+**Ad-hoc subset job configs.** A Harbor yaml whose purpose is one specific task slice — a hand-picked list, a build-retry list, a follow-up run — is not committed. Keep it on the machine that runs it, or on a working branch other than `main`. `uv run init -s`, `uv run pack -s`, and `uv run prebuild -s` accept such a file; the file itself is not a `main` artifact.
+
+Configs that belong on `main`:
+
+- Task sets: `configs/local.yaml` (full local), `configs/local-a.yaml` and `configs/local-b.yaml` (paper-boundary halves of that full set; together they cover local with no overlap), `configs/hpc.yaml`.
+- Agent presets: `configs/agent.yaml`, `configs/agents.clear.yaml`, and reusable model presets (`configs/agent-sage-a15.yaml`, `configs/agent-codex-*.yaml`). A preset selects a harness and a model. It is not a task subset.
+
+`local-a` / `local-b` are the supported parallel split, not ad-hoc subsets.
 
 ## Python style
 
@@ -155,7 +170,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/):
 - **summary**: imperative mood, lowercase, no trailing period, ≤ 72 chars. Write in English.
 - One logical change per commit. Don't mix image changes, task additions and refactors in one commit.
 - Use a body when the reason isn't obvious from the diff (e.g. a version bump or a verifier change).
-- Never commit `.env`, `jobs/`, `.venv`, `images/base/uv`, `images/base/uv.arch`, `images/connectivity/hpc.toml`, `images/connectivity/ssh/`, or any API key. Check `git status` before committing.
+- Never commit `.env`, `jobs/`, `.venv`, `images/base/uv`, `images/base/uv.arch`, `images/connectivity/hpc.toml`, `images/connectivity/ssh/`, any API key, a one-off subset job config, or `images/families/` (that pipeline is `selfhost-build` only). Check `git status` before committing.
 - Bumping the Claude Code version updates `images/build.sh` and both full-run configs in the same commit.
 
 Examples:
@@ -171,4 +186,5 @@ fix(configs): align claude-code version with build.sh
 - **Do** use `uv` for all Python env and dependency changes.
 - **Do** keep changes scoped; update this file when workflow or layout conventions change.
 - **Don’t** invent parallel packaging (poetry/pipenv/conda) or commit secrets / API keys.
+- **Don’t** commit ad-hoc task-subset yamls or `images/families/` to `main`. The family-image pipeline stays on `selfhost-build`.
 - **Don’t** expand scope into unrelated docs or refactors.
