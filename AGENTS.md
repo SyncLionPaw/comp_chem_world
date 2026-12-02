@@ -10,7 +10,7 @@ End users should be able to evaluate **without** rebuilding the offline archive:
 2. Install [uv](https://docs.astral.sh/uv/): `curl -LsSf https://astral.sh/uv/install.sh | sh`
 3. Clone this repo; `cd` into it.
 4. Obtain the offline archive from **AI4EC** (not in git) and place it at **`shared/inputs.tar.zst`** (only path that matters; do not unpack by hand).
-5. Ensure Docker works (`docker info`; Cgroup Version 2), then: **`uv run init`** (restore inputs, rebuild base if it lacks the offline CPython mirror, prebuild+pin images for `configs/local.yaml` with `--only-missing`). Goal: **Harbor should not be the first place a Dockerfile hits the network**. Narrow restore: **`uv run init -s configs/local-a.yaml`** (or `configs/local-b.yaml`). A one-off subset file is not committed; see “What stays off main”. Escape hatch only: `uv run init --skip-prebuild`.
+5. Ensure Docker works (`docker info`; Cgroup Version 2), then: **`uv run init`**. That restores inputs, rebuilds base if it lacks the offline CPython mirror, builds every `ccw/<family>` image, then prebuilds and pins the task images that use those families. Goal: **Harbor should not be the first place a family task Dockerfile hits the network**. To skip the local build and take the same images from a registry: **`uv run init --pull <registry>`** (for example `192.168.17.4:5000`). A machine that built them publishes with **`uv run init --upload <registry>`**. Narrow restore: **`uv run init -s configs/local-a.yaml`** (or `configs/local-b.yaml`); the image set follows that subset. A one-off subset file is not committed; see “What stays off main”. Escape hatch only: `uv run init --skip-prebuild` (family images are still built, task images are not). Tasks 194 and 196 stay on the local HPC image and are not built or uploaded by init.
 6. Put `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` in `.env` (created from `.env.example` by `init` if missing). Any Anthropic-compatible endpoint works. For LLM-judge tasks (062–067), also set `REWARDKIT_API_KEY` / `REWARDKIT_BASE_URL` / `REWARDKIT_JUDGE` if the judge uses a different gateway (see README). Change the default agent model in `configs/agent.yaml`, or override per run with `-m` / `--base-url` / `--api-key-name`.
 7. Run all local tasks: **`uv run harbor run -c configs/local.yaml -c configs/agent.yaml --env-file .env -y`**; run HPC tasks with **`configs/hpc.yaml -c configs/agent.yaml`**. Infra/build exceptions are setup bugs; do not treat them as agent score.
 
@@ -27,8 +27,11 @@ That is the supported onboarding loop. Human-oriented copy lives in `README.md`;
 ## Commands
 
 ```bash
-# verify resources and build base images (requires Docker and uv)
+# restore inputs, build base + every family image, then prebuild+pin the family task images
 uv run init
+# same images, published to or taken from a registry (host[:port], optional path prefix)
+uv run init --upload 192.168.17.4:5000
+uv run init --pull 192.168.17.4:5000
 
 # HPC connectivity image (after base exists; needs images/connectivity/hpc.toml)
 # cp images/connectivity/hpc.toml.example images/connectivity/hpc.toml
@@ -49,11 +52,14 @@ uv run pack -s configs/local-a.yaml
 # clean restored task inputs while keeping images, results, and the project environment
 uv run reset
 
-# prebuild heavy task images (optional host proxy + local uv python mirror) and pin Harbor docker_image.
-# Harbor does not pass UV_PYTHON_INSTALL_MIRROR into docker build; without pinning, tasks that
-# `RUN uv python install` hit GitHub and fail under high concurrency.
+# Build every family image. zeolite-science is built before zeolite-nnp.
+uv run python images/families/build.py
+uv run python images/families/build.py --only-missing
+
+# Prebuild task images and pin Harbor docker_image.
+# Tasks that FROM ccw/<family> get that family image built first.
+# Tasks that still RUN uv python install get a host UV mirror when one is present.
 # Proxy: only if set — CCW_BUILD_PROXY or https_proxy/http_proxy (no hardcoded port).
-# Populate /tmp/ccw-py-mirror with python-build-standalone tarballs when possible.
 uv run prebuild --pin
 uv run prebuild --tasks 109,138,198 --pin
 uv run prebuild --unpin-only --tasks 109,138,198
@@ -89,7 +95,7 @@ shared/asset-store/    # deduplicated large task assets, test inputs, and soluti
 scripts/               # repository maintenance helpers
 images/                # shared Docker base images, plus family parents on this branch
   base/                #   → comp-chem-world-base (Python, uv, pytest, Claude Code)
-  chem/                #   → comp-chem-world-base-chem (ase, rdkit)
+  chem/                #   → comp-chem-world-base-chem (ase, rdkit; no current task FROM it)
   connectivity/        #   → compchembench-connectivity:hpc (SSH + /app/AGENTS.md)
   families/            #   → local task-family parents (this branch only; not merged to main)
   build.sh
@@ -112,10 +118,10 @@ AGENTS.md              # this file
 - Do not use Git LFS by default. Only use it when you understand which files are covered by `.gitattributes`, where the LFS objects are stored, how collaborators and CI will retrieve them, and how migration or removal affects existing pointers. If any of that is unclear, do not enable Git LFS, run `git lfs install`, or add LFS-tracked files; use the repository's shared asset-store workflow instead.
 - Maintain the paper/task index in `docs/benchmarks/README.md` and the 28 preserved bench Markdown files in `docs/benchmarks/` when imported bench tasks change. Bench 17 has no paper common to every task: its MACE-OFF23 citation applies only to Task 110.
 - Build base images from `images/`: `bash images/build.sh` or `bash images/build.sh -f` (pass host `http_proxy`/`https_proxy` so downloads work). `images/base/uv`, `images/base/codex.tgz`, and `images/base/python-standalone/` are downloaded by `build.sh` (host-arch-matched; stamps in `uv.arch` / `codex.stamp` / `python-standalone.stamp`) when missing and are gitignored. Versions listed in `images/base/python-standalone.manifest` are installed into the base image with `UV_PYTHON_INSTALL_MIRROR=file:///opt/ccw-python-mirror` so task Dockerfiles that `uv python install` / `uv venv --python` do not hit GitHub at Harbor build time. Optional: seed from `CCW_PYTHON_MIRROR_DIR` (same layout as the Astral release tags).
-- Image chain: `ubuntu:24.04` → `comp-chem-world-base` (system Python, uv-managed 3.9.25/3.11.x/3.12.12, pytest, Claude Code, Codex) → `comp-chem-world-base-chem` (+ ase, rdkit in `/app/.venv`). Task Dockerfiles `FROM` one of these; there is no separate Claude image.
+- Image chain: `ubuntu:24.04` → `comp-chem-world-base` (system Python, uv-managed 3.9.25/3.11.x/3.12.12, pytest, Claude Code, Codex) → `ccw/<family>:latest` for tasks listed in `images/families/*/family.toml`. `comp-chem-world-base-chem` is still built (+ ase, rdkit in `/app/.venv`); no current task or family Dockerfile uses it. Tasks that are not in a family `FROM comp-chem-world-base`. There is no separate Claude image.
 - Offline `shared/inputs.tar.zst` covers **wheels + scientific assets**, not Astral CPython tarballs; those ride with the base image (above) or `uv run prebuild --pin` for already-built task tags.
 - HPC connectivity image (separate, credential-bearing): after `comp-chem-world-base` exists, `cp images/connectivity/hpc.toml.example images/connectivity/hpc.toml`, fill host/user/key, then `bash images/connectivity/build.sh` → tag `compchembench-connectivity:hpc` (use `--platform linux/amd64` for `:hpc-amd64`). Bakes `/root/.ssh/` (alias `hpc`) and `/app/AGENTS.md` (stay-in-lane + unique `~/submit-jobs/<task>-<utc>-<rand>/` rules). Prefer a cluster account restricted to that job tree when operators can provide one (`authorized_keys` restrict/command=, or a dedicated home). Never commit `hpc.toml` or `images/connectivity/ssh/`.
-- Local tasks use `comp-chem-world-base`; HPC/cluster tasks `FROM` or `COPY --from` `compchembench-connectivity:hpc`. Do not replace that image with a credential-free base without checking the task's execution model.
+- Tasks listed in a family `FROM ccw/<family>:latest` and only copy that task's inputs. Other local tasks `FROM comp-chem-world-base`. HPC/cluster tasks `FROM` or `COPY --from` `compchembench-connectivity:hpc`. Tasks 194 and 196 stay on that HPC image and copy the installed trees from `ccw/zeolite-nnp:latest`. Do not replace the connectivity image with a credential-free base without checking the task's execution model.
 - Claude Code version is pinned in two places that must stay equal: `CLAUDE_CODE_VERSION` in `images/build.sh` and `kwargs.version` in Claude Code agent configs. When they match, Harbor reuses the preinstalled binary.
 - Codex CLI is also baked into `comp-chem-world-base`: pin `CODEX_VERSION` in `images/build.sh` and `kwargs.version` in `configs/agent-codex-*.yaml` to the same value so Harbor skips the per-trial nvm/npm install.
 
@@ -139,17 +145,18 @@ Configs that belong on `main`:
 
 This branch builds shared task-family images locally and runs from those tags. Do not merge it to `main`.
 
-Each family is `images/families/<name>/` with a `Dockerfile` and `family.toml`. The toml records the local image tag, the build context (usually one task's `environment/`), the tasks that share that image, and the dependency files whose hashes must match across those tasks. Dockerfiles `FROM comp-chem-world-base` or `comp-chem-world-base-chem` and install from the task's offline wheels or locks. Restore inputs before building; the context copies files that `uv run init` puts back.
+Each family is `images/families/<name>/` with a `Dockerfile` and `family.toml`. The toml records the local image tag, the build context (usually one task's `environment/`), the tasks that share that image, and the dependency files whose hashes must match across those tasks. Family Dockerfiles install from the task's offline wheels or locks. `ccw/zeolite-nnp` is `FROM ccw/zeolite-science`; every other family is `FROM comp-chem-world-base`. Restore inputs before building; the context copies files that `uv run init` puts back.
 
 ```bash
+uv run python images/families/build.py
 uv run python images/families/build.py --list
 uv run python images/families/build.py --check-only
 uv run python images/families/build.py amber
 ```
 
-`--check-only` checks that every listed task exists and that `dependency_files` are byte-identical across the family. `dependency_superset_files` checks that each task's file is a subset of the context task's file. The build tags the name in `family.toml` (for example `ccw/amber:latest`) with `docker build --network=host`. A host `http_proxy` / `https_proxy` is forwarded as build-args when set.
+No family name builds every family, parents first. `--only-missing` skips tags that already exist. `--check-only` checks that every listed task exists and that `dependency_files` are byte-identical across the family. `dependency_superset_files` checks that each task's file is a subset of the context task's file. The build tags the name in `family.toml` (for example `ccw/amber:latest`) with `docker build --network=host`. A host `http_proxy` / `https_proxy` is forwarded as build-args when set.
 
-Tasks listed in a `family.toml` have `environment/Dockerfile` starting `FROM` that family's tag. The task file only copies that task's inputs and sets task-specific env; the shared install stays in the family image. Build the family image before `uv run prebuild` or a Harbor build of those tasks. Tasks 194 and 196 stay `FROM compchembench-connectivity:hpc` and `COPY --from=ccw/zeolite-nnp:latest` the installed `/opt/zeolite-nnp`, `/opt/uv-python`, and `/opt/zeolite-science` trees, because they still need the HPC image.
+`uv run init` builds these images after the base image, then prebuilds and pins every task image whose Dockerfile uses a family tag. `uv run init --upload <registry>` tags that set as `<registry>/<local-tag>` and pushes it. `uv run init --pull <registry>` pulls and retags the same set, then pins task images, and does not build base, family, or task images. `uv run prebuild` still builds only the families referenced by the task Dockerfiles it is about to build. Tasks listed in a `family.toml` have `environment/Dockerfile` starting `FROM` that family's tag and only copy that task's inputs. Tasks 194 and 196 stay `FROM compchembench-connectivity:hpc` and `COPY --from=ccw/zeolite-nnp:latest` the installed `/opt/zeolite-nnp`, `/opt/uv-python`, and `/opt/zeolite-science` trees; init builds `ccw/zeolite-nnp` but does not build, push, or pull those two task images.
 
 ## Python style
 

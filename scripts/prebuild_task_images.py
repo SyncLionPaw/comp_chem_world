@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Prebuild Harbor task images with optional proxy + local uv python mirror, then pin.
+"""Prebuild Harbor task images, then optionally pin them.
 
-Harbor's docker provider does not pass UV_PYTHON_INSTALL_MIRROR / proxy into
-`docker build`, so tasks that `RUN uv python install …` hit GitHub and die under
-n=16. This script builds on the host daemon with `--network=host`, injects the
-mirror into a temporary Dockerfile, tags `ccw-prebuild/<task>:latest`, and can
-write `[environment].docker_image` so Harbor skips the broken rebuild.
+Family tasks `FROM ccw/<family>:latest`. This script builds those family images
+first (parents before children), then builds each task Dockerfile and tags
+`ccw/<task>:latest`. With `--pin`, that tag is written to
+`[environment].docker_image` so Harbor does not rebuild the task during a run.
 
-Proxy is never assumed: use `--proxy`, `CCW_BUILD_PROXY`, or the process
-`https_proxy`/`http_proxy`; otherwise builds use the direct network.
+Tasks that still `RUN uv python install` do not receive Harbor's build-time
+env. For those, the host build injects `UV_PYTHON_INSTALL_MIRROR` when a local
+mirror is present. Proxy is never assumed: `--proxy`, `CCW_BUILD_PROXY`, or
+the process `https_proxy`/`http_proxy`; otherwise the build uses the direct network.
 
 Examples:
   uv run prebuild --pin
@@ -78,9 +79,10 @@ DEFAULT_TASK_NUMBERS = (
     245,
 )
 
-PREBUILD_PREFIX = "ccw-prebuild/"
+PREBUILD_PREFIX = "ccw/"
+FAMILY_REF_RE = re.compile(r"\bccw/([a-z0-9-]+):")
 ANY_DOCKER_IMAGE_RE = re.compile(r"(?m)^docker_image\s*=\s*.*$")
-CCW_DOCKER_IMAGE_RE = re.compile(r'(?m)^docker_image\s*=\s*"ccw-prebuild/[^"]*"\s*\n?')
+CCW_DOCKER_IMAGE_RE = re.compile(r'(?m)^docker_image\s*=\s*"ccw(?:-prebuild)?/[^"]*"\s*\n?')
 
 
 def project_root() -> Path:
@@ -130,6 +132,31 @@ def task_dirs_from_config(root: Path, config: Path) -> list[str]:
             continue
         dirs.append(name)
     return dirs
+
+
+def families_for_tasks(root: Path, task_dirs: Sequence[str]) -> list[str]:
+    names: list[str] = []
+    for dirname in task_dirs:
+        dockerfile = root / "tasks" / dirname / "environment" / "Dockerfile"
+        if not dockerfile.is_file():
+            continue
+        for match in FAMILY_REF_RE.finditer(dockerfile.read_text(encoding="utf-8")):
+            name = match.group(1)
+            if name not in names:
+                names.append(name)
+    return names
+
+
+def build_required_families(root: Path, task_dirs: Sequence[str], *, only_missing: bool) -> None:
+    names = families_for_tasks(root, task_dirs)
+    if not names:
+        return
+    command = [sys.executable, str(root / "images" / "families" / "build.py")]
+    if only_missing:
+        command.append("--only-missing")
+    command.extend(names)
+    print(f"family images: {', '.join(names)}", flush=True)
+    subprocess.run(command, cwd=root, check=True)
 
 
 def resolve_task_dirs(root: Path, args: argparse.Namespace) -> list[str]:
@@ -330,8 +357,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="prebuild",
         description=(
-            "Prebuild task Docker images with proxy + uv python mirror, "
-            "optionally pin [environment].docker_image for Harbor."
+            "Build required ccw/<family> images, then prebuild task images "
+            "and optionally pin [environment].docker_image for Harbor."
         ),
     )
     parser.add_argument(
@@ -357,17 +384,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--unpin-only",
         action="store_true",
-        help="Only remove ccw-prebuild docker_image pins; do not build",
+        help="Only remove ccw/<task> docker_image pins; do not build",
     )
     parser.add_argument(
         "--skip-build",
         action="store_true",
-        help="Do not docker build; with --pin, pin existing ccw-prebuild tags",
+        help="Do not docker build; with --pin, pin existing ccw/<task> tags",
     )
     parser.add_argument(
         "--only-missing",
         action="store_true",
-        help="Skip docker build when ccw-prebuild/<task>:latest already exists",
+        help="Skip docker build when ccw/<task>:latest already exists",
     )
     parser.add_argument(
         "--proxy",
@@ -416,6 +443,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if not args.skip_build:
         ensure_docker()
+        build_required_families(root, task_dirs, only_missing=args.only_missing)
 
     proxy = resolve_build_proxy(args.proxy)
     mirror_proc: subprocess.Popen[str] | None = None

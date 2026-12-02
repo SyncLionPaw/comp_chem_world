@@ -25,11 +25,11 @@ uv run harbor run -c configs/environment-oracle.yaml --env-file .env -y
 
 预构建脚本串行构建这 9 个环境，再以 `--network none` 启动 Python 导入/模型加载检查；Harbor 后续构建可以复用同一 daemon 的层缓存。不要在预构建和测评之间清理 Docker 构建缓存。预构建失败时先修环境，不要启动付费模型 trial。
 
-对会在 Dockerfile 里 `uv python install`（打 GitHub）或重镜像易 `context deadline` 的任务，用通用入口预构建并钉死 Harbor 镜像，避免评测时现场 rebuild：
+题目镜像用 `uv run prebuild` 预先构建并钉进 Harbor，避免评测时现场 rebuild。Dockerfile 引用了 `ccw/<family>` 的题会先构建该家族镜像（父镜像在前），再构建题目镜像：
 
 ```bash
 uv run prebuild --pin
-# 或只钉指定题号：
+# 或只钉指定题号（138、198 会先构建对应的家族镜像）：
 uv run prebuild --tasks 109,138,198 --pin
 ```
 

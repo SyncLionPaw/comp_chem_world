@@ -1,10 +1,12 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 import sys
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TextIO
@@ -14,6 +16,8 @@ RESOURCE_SCRIPTS = {
     "wheels": "task_wheels.py",
     "assets": "task_assets.py",
 }
+FAMILY_REF_RE = re.compile(r"\bccw/([a-z0-9-]+):")
+PREBUILD_PREFIX = "ccw/"
 
 
 def paint(text: str, color_code: str, stream: TextIO) -> str:
@@ -224,32 +228,172 @@ def build_images(root: Path, *, force: bool = False) -> None:
     subprocess.run(cmd, cwd=root, check=True)
 
 
-def prebuild_heavy_task_images(root: Path) -> None:
-    """Prebuild+pin task images so Harbor does not rebuild them under n>1.
+def load_family_configs(root: Path) -> list[dict]:
+    directory = root / "images" / "families"
+    configs: list[dict] = []
+    for path in sorted(directory.glob("*/family.toml")):
+        with path.open("rb") as stream:
+            config = tomllib.load(stream)
+        config["name"] = path.parent.name
+        configs.append(config)
+    if not configs:
+        raise SystemExit(f"No family.toml under {directory}")
+    return configs
 
-    Prefer the full local job set (`configs/local.yaml`) when present; otherwise
-    the script's default heavy list. Skips tags that already exist.
+
+def dockerfile_uses_connectivity(path: Path) -> bool:
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        return stripped.startswith("FROM ") and "compchembench-connectivity" in stripped
+    return False
+
+
+def family_closure(root: Path, names: list[str]) -> list[str]:
+    ordered: list[str] = []
+    visiting: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in ordered:
+            return
+        if name in visiting:
+            raise SystemExit(f"family image cycle at {name}")
+        dockerfile = root / "images" / "families" / name / "Dockerfile"
+        if not dockerfile.is_file():
+            raise SystemExit(f"unknown family: {name}")
+        visiting.add(name)
+        for dep in FAMILY_REF_RE.findall(dockerfile.read_text(encoding="utf-8")):
+            if dep != name:
+                visit(dep)
+        visiting.remove(name)
+        ordered.append(name)
+
+    for name in names:
+        visit(name)
+    return ordered
+
+
+def family_image_plan(
+    root: Path, task_names: set[str] | None
+) -> tuple[list[str], list[str], list[str]]:
+    """Family names (parents first), task directories, and connectivity tasks left out.
+
+    Connectivity task images stay off this set. Their base image holds cluster
+    credentials, so init does not build, push, or pull them.
     """
-    local_cfg = root / "configs" / "local.yaml"
-    if local_cfg.is_file():
-        args = ["-s", str(local_cfg.relative_to(root)), "--pin", "--only-missing"]
-        scope = "all local.yaml tasks"
-    else:
-        args = ["--pin", "--only-missing"]
-        scope = "default heavy tasks"
+    configs = load_family_configs(root)
+    selected: list[str] = []
+    task_dirs: list[str] = []
+    skipped: list[str] = []
+    seen: set[str] = set()
+    for config in configs:
+        tasks = list(config["tasks"])
+        if task_names is not None and not any(name in task_names for name in tasks):
+            continue
+        selected.append(config["name"])
+        for dirname in tasks:
+            if dirname in seen:
+                continue
+            if task_names is not None and dirname not in task_names:
+                continue
+            dockerfile = root / "tasks" / dirname / "environment" / "Dockerfile"
+            if not dockerfile.is_file():
+                raise SystemExit(f"{dirname}: environment/Dockerfile is missing")
+            if dockerfile_uses_connectivity(dockerfile):
+                skipped.append(dirname)
+                seen.add(dirname)
+                continue
+            seen.add(dirname)
+            task_dirs.append(dirname)
+    ordered = family_closure(root, selected)
+    by_name = {config["name"]: config for config in configs}
+    for name in ordered:
+        context = root / by_name[name]["context"]
+        if not context.is_dir():
+            raise SystemExit(
+                f"{name}: build context {by_name[name]['context']} is missing; "
+                "restore that task's inputs before building its image"
+            )
+    return ordered, task_dirs, skipped
+
+
+def local_image_refs(root: Path, family_names: Sequence[str], task_dirs: Sequence[str]) -> list[str]:
+    by_name = {config["name"]: config["image"] for config in load_family_configs(root)}
+    images = [by_name[name] for name in family_names]
+    images.extend(f"{PREBUILD_PREFIX}{dirname}:latest" for dirname in task_dirs)
+    return images
+
+
+def registry_prefix(raw: str) -> str:
+    text = raw.strip().rstrip("/")
+    for scheme in ("https://", "http://"):
+        if text.startswith(scheme):
+            text = text[len(scheme) :]
+    if not text or any(char.isspace() for char in text):
+        raise SystemExit(f"Invalid image registry: {raw}")
+    return text
+
+
+def build_family_images(root: Path, names: Sequence[str]) -> None:
+    """Build ccw/<family> images. Parents are built before children."""
+    if not names:
+        return
     report(
         "BUILD",
-        f"Prebuilding+pinning images for {scope} "
-        "(skips tags that already exist). Harbor evals should hit agents, not Docker/network.",
+        "Building task-family images (ccw/<family>:latest); existing tags are kept.",
+    )
+    script = root / "images" / "families" / "build.py"
+    subprocess.run(
+        [sys.executable, str(script), "--only-missing", *names],
+        cwd=root,
+        check=True,
+    )
+
+
+def prebuild_task_images(root: Path, task_dirs: Sequence[str]) -> None:
+    """Build and pin the task images that sit on family images."""
+    if not task_dirs:
+        return
+    report(
+        "BUILD",
+        f"Prebuilding+pinning {len(task_dirs)} family task images "
+        "(skips tags that already exist).",
         "33",
     )
-    run_prebuild(root, args)
+    run_prebuild(root, ["--tasks", ",".join(task_dirs), "--pin", "--only-missing"])
     report(
         "OK",
         "Task images ready. Pins are local to this checkout "
-        "(clear with: uv run prebuild --unpin-only).",
+        "(clear with: uv run prebuild --unpin-only --tasks <dirs>).",
         "32",
     )
+
+
+def pin_pulled_task_images(root: Path, task_dirs: Sequence[str]) -> None:
+    if not task_dirs:
+        return
+    run_prebuild(root, ["--tasks", ",".join(task_dirs), "--pin", "--skip-build"])
+
+
+def push_images(prefix: str, images: Sequence[str]) -> None:
+    report("PUSH", f"Uploading {len(images)} images to {prefix}.")
+    for local in images:
+        remote = f"{prefix}/{local}"
+        report("PUSH", f"{local} -> {remote}")
+        subprocess.run(["docker", "tag", local, remote], check=True)
+        subprocess.run(["docker", "push", remote], check=True)
+    report("OK", f"Uploaded {len(images)} images to {prefix}.", "32")
+
+
+def pull_images(prefix: str, images: Sequence[str]) -> None:
+    report("PULL", f"Pulling {len(images)} images from {prefix}.")
+    for local in images:
+        remote = f"{prefix}/{local}"
+        report("PULL", f"{remote} -> {local}")
+        subprocess.run(["docker", "pull", remote], check=True)
+        subprocess.run(["docker", "tag", remote, local], check=True)
+    report("OK", f"Pulled {len(images)} images from {prefix}.", "32")
 
 
 def harden_reference_permissions(root: Path) -> None:
@@ -284,7 +428,15 @@ def initialize(
     inputs_only: bool = False,
     subset: Path | None = None,
     skip_prebuild: bool = False,
+    upload: str | None = None,
+    pull: str | None = None,
 ) -> None:
+    if upload and pull:
+        raise SystemExit("Pass only one of --upload and --pull.")
+    if inputs_only and (upload or pull):
+        raise SystemExit("--inputs-only does not upload or pull images.")
+    if skip_prebuild and (upload or pull):
+        raise SystemExit("Drop --skip-prebuild when uploading or pulling images.")
     prefixes = task_prefixes_from_subset(root, subset) if subset is not None else None
     if inputs_only:
         report("SETUP", "Inputs-only init: skipping Docker, .env, and image builds.", "33")
@@ -297,15 +449,40 @@ def initialize(
     if inputs_only:
         report("OK", "Task inputs restored; run 'uv run init' later for Docker and images.", "32")
         return
+    task_names = None if prefixes is None else {Path(prefix).name for prefix in prefixes}
+    family_names, task_dirs, skipped = family_image_plan(root, task_names)
+    if skipped:
+        report(
+            "SETUP",
+            "Leaving "
+            + ", ".join(skipped)
+            + " on the local HPC image; those task images are not built or uploaded.",
+            "33",
+        )
+    images = local_image_refs(root, family_names, task_dirs)
+    if pull:
+        prefix = registry_prefix(pull)
+        pull_images(prefix, images)
+        pin_pulled_task_images(root, task_dirs)
+        report(
+            "OK",
+            f"Initialization complete; {len(images)} images were pulled from {prefix}.",
+            "32",
+        )
+        return
     build_images(root)
+    build_family_images(root, family_names)
     if skip_prebuild:
-        report("SETUP", "Skipping heavy task prebuild (--skip-prebuild).", "33")
+        report("SETUP", "Skipping task-image prebuild (--skip-prebuild).", "33")
     else:
-        prebuild_heavy_task_images(root)
+        prebuild_task_images(root, task_dirs)
+    if upload:
+        prefix = registry_prefix(upload)
+        push_images(prefix, images)
     report(
         "OK",
-        "Initialization complete; environments are ready so Harbor runs exercise the agent, "
-        "not first-time image builds.",
+        "Initialization complete; family and task images are local "
+        "so Harbor runs exercise the agent, not first-time image builds.",
         "32",
     )
 
@@ -314,8 +491,8 @@ def parse_init_arguments(arguments: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="init",
         description=(
-            "Restore shared task inputs and prepare the local environment "
-            "(base images + heavy task prebuilds)."
+            "Restore shared task inputs, then build family images and their task images. "
+            "--upload pushes that set to a registry; --pull fetches it instead of building."
         ),
     )
     parser.add_argument(
@@ -327,8 +504,24 @@ def parse_init_arguments(arguments: Sequence[str]) -> argparse.Namespace:
         "--skip-prebuild",
         action="store_true",
         help=(
-            "Skip prebuilding/pinning heavy task images after base images. "
+            "Skip prebuilding/pinning task images after base and family images. "
             "Not recommended for full Harbor evals (infra failures will dominate)."
+        ),
+    )
+    parser.add_argument(
+        "--upload",
+        metavar="REGISTRY",
+        help=(
+            "After family and task images are built locally, tag and push them to REGISTRY "
+            "(for example 192.168.17.4:5000)."
+        ),
+    )
+    parser.add_argument(
+        "--pull",
+        metavar="REGISTRY",
+        help=(
+            "Pull family and task images from REGISTRY and pin them. "
+            "Skips building base, family, and task images."
         ),
     )
     parser.add_argument(
@@ -435,6 +628,8 @@ def execute(command: str, arguments: Sequence[str] = ()) -> None:
                 inputs_only=options.inputs_only,
                 subset=options.subset,
                 skip_prebuild=options.skip_prebuild,
+                upload=options.upload,
+                pull=options.pull,
             )
         elif command == "reset":
             if arguments:

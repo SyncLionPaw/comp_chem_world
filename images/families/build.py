@@ -2,12 +2,14 @@
 import argparse
 import hashlib
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 FAMILIES_DIR = ROOT / "images" / "families"
+FAMILY_IMAGE_RE = re.compile(r"\bccw/([a-z0-9-]+):")
 
 
 def available_families() -> list[str]:
@@ -55,8 +57,55 @@ def check_family(name: str) -> dict:
     return config
 
 
-def build_family(name: str) -> None:
+def family_dependencies(name: str) -> list[str]:
+    text = (FAMILIES_DIR / name / "Dockerfile").read_text(encoding="utf-8")
+    deps: list[str] = []
+    for match in FAMILY_IMAGE_RE.finditer(text):
+        dep = match.group(1)
+        if dep == name or dep in deps:
+            continue
+        if not (FAMILIES_DIR / dep / "family.toml").is_file():
+            raise SystemExit(f"{name}: Dockerfile references unknown family image ccw/{dep}")
+        deps.append(dep)
+    return deps
+
+
+def build_order(names: list[str]) -> list[str]:
+    ordered: list[str] = []
+    visiting: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in ordered:
+            return
+        if name in visiting:
+            raise SystemExit(f"family image cycle at {name}")
+        visiting.add(name)
+        load_family(name)
+        for dep in family_dependencies(name):
+            visit(dep)
+        visiting.remove(name)
+        ordered.append(name)
+
+    for name in names:
+        visit(name)
+    return ordered
+
+
+def image_exists(image: str) -> bool:
+    proc = subprocess.run(
+        ["docker", "image", "inspect", image],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def build_family(name: str, *, only_missing: bool = False) -> None:
     config = check_family(name)
+    if only_missing and image_exists(config["image"]):
+        print(f"HAVE {config['image']}")
+        return
     command = [
         "docker",
         "build",
@@ -89,22 +138,26 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Validate and build shared task-family images")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--check-only", action="store_true")
+    parser.add_argument(
+        "--only-missing",
+        action="store_true",
+        help="Skip docker build when the family tag already exists",
+    )
     parser.add_argument("families", nargs="*")
     args = parser.parse_args()
     available = available_families()
     if args.list:
-        for name in available:
+        for name in build_order(available):
             config = load_family(name)
             print(f"{name}: {config['image']} ({len(config['tasks'])} tasks)")
         return
-    selected = args.families or (available if args.check_only else [])
-    if not selected:
-        parser.error("specify at least one family, or use --check-only / --list")
-    for name in selected:
-        if args.check_only:
+    selected = list(args.families) or available
+    if args.check_only:
+        for name in selected:
             check_family(name)
-        else:
-            build_family(name)
+        return
+    for name in build_order(selected):
+        build_family(name, only_missing=args.only_missing)
 
 
 if __name__ == "__main__":
