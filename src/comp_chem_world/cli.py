@@ -321,7 +321,9 @@ def family_image_plan(
 def local_image_refs(root: Path, family_names: Sequence[str], task_dirs: Sequence[str]) -> list[str]:
     by_name = {config["name"]: config["image"] for config in load_family_configs(root)}
     images = [by_name[name] for name in family_names]
-    images.extend(f"{PREBUILD_PREFIX}{dirname}:latest" for dirname in task_dirs)
+    for dirname in task_dirs:
+        images.append(f"{PREBUILD_PREFIX}{dirname}:latest")
+        images.append(f"{PREBUILD_PREFIX}{dirname}-verifier:latest")
     return images
 
 
@@ -351,17 +353,32 @@ def build_family_images(root: Path, names: Sequence[str]) -> None:
     )
 
 
-def prebuild_task_images(root: Path, task_dirs: Sequence[str]) -> None:
-    """Build and pin the task images that sit on family images."""
+def prebuild_task_images(
+    root: Path, task_dirs: Sequence[str], *, pin_prefix: str | None = None
+) -> None:
+    """Build and pin the task images that sit on family images.
+
+    Verifier images are built too: OpenSandbox runs a separate verifier from a
+    prebuilt image, so an unpinned verifier would fail before the agent scored.
+    """
     if not task_dirs:
         return
     report(
         "BUILD",
-        f"Prebuilding+pinning {len(task_dirs)} family task images "
+        f"Prebuilding+pinning {len(task_dirs)} family task images and their verifiers "
         "(skips tags that already exist).",
         "33",
     )
-    run_prebuild(root, ["--tasks", ",".join(task_dirs), "--pin", "--only-missing"])
+    arguments = [
+        "--tasks",
+        ",".join(task_dirs),
+        "--pin",
+        "--only-missing",
+        "--verifiers",
+    ]
+    if pin_prefix:
+        arguments.extend(["--pin-prefix", pin_prefix])
+    run_prebuild(root, arguments)
     report(
         "OK",
         "Task images ready. Pins are local to this checkout "
@@ -370,10 +387,15 @@ def prebuild_task_images(root: Path, task_dirs: Sequence[str]) -> None:
     )
 
 
-def pin_pulled_task_images(root: Path, task_dirs: Sequence[str]) -> None:
+def pin_pulled_task_images(
+    root: Path, task_dirs: Sequence[str], *, pin_prefix: str | None = None
+) -> None:
     if not task_dirs:
         return
-    run_prebuild(root, ["--tasks", ",".join(task_dirs), "--pin", "--skip-build"])
+    arguments = ["--tasks", ",".join(task_dirs), "--pin", "--skip-build", "--verifiers"]
+    if pin_prefix:
+        arguments.extend(["--pin-prefix", pin_prefix])
+    run_prebuild(root, arguments)
 
 
 def push_images(prefix: str, images: Sequence[str]) -> None:
@@ -463,7 +485,7 @@ def initialize(
     if pull:
         prefix = registry_prefix(pull)
         pull_images(prefix, images)
-        pin_pulled_task_images(root, task_dirs)
+        pin_pulled_task_images(root, task_dirs, pin_prefix=prefix)
         report(
             "OK",
             f"Initialization complete; {len(images)} images were pulled from {prefix}.",
@@ -475,7 +497,7 @@ def initialize(
     if skip_prebuild:
         report("SETUP", "Skipping task-image prebuild (--skip-prebuild).", "33")
     else:
-        prebuild_task_images(root, task_dirs)
+        prebuild_task_images(root, task_dirs, pin_prefix=registry_prefix(upload) if upload else None)
     if upload:
         prefix = registry_prefix(upload)
         push_images(prefix, images)

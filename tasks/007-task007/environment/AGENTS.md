@@ -1,32 +1,45 @@
-# HPC cluster access
+# Compute access
 
-SSH alias `hpc` is preconfigured (key under `/root/.ssh/`). Use it to reach the login node.
+This sandbox is the compute host. There is no external cluster to reach and no
+SSH hop: every calculation runs inside this container.
 
-## What you may do on the login node
+## What you may do
 
-- Probe and submit only: `sinfo`, `squeue`, `sacct`, `sbatch`, `scancel`, and file transfer to/from your job dir.
-- Run compute inside Slurm allocations, not on the login node.
-- Write local task outputs under the paths required by `instruction.md` (usually `/app/final`).
+- Run the provided executor at `/app/submit-job.json`'s `executor` profile. Its
+  job root is recorded in the same file.
+- Run compute locally. Do not attempt to reach a remote login node, scheduler, or
+  any host outside this sandbox.
+- Write task outputs under the paths required by `instruction.md` (usually
+  `/app/final`).
 
-## Remote job directory
+## Job directory
 
-All remote work lives under `~/submit-jobs/` (unless the task says otherwise).
+All work lives under the job root named in `/app/submit-job.json`.
 
-Create **one unique leaf** per attempt. Do not use short names like `run1`, `test`, or the task id alone.
+Create **one unique leaf** per attempt. Do not use short names like `run1`,
+`test`, or the task id alone.
 
-Pattern: `~/submit-jobs/<task>-<utc>-<rand>/`
+Pattern: `<root>/<task>-<utc>-<rand>/`
 
-- `<task>`: Harbor task folder stem (e.g. `069-task069`)
+- `<task>`: Harbor task folder stem (e.g. `007-task007`)
 - `<utc>`: UTC time `YYYYMMDDTHHMMSSZ`
 - `<rand>`: at least 6 lowercase hex chars (`openssl rand -hex 3`)
 
-Example: `~/submit-jobs/069-task069-20261125T043812Z-a1b2c3/`
-
-Create `~/submit-jobs` with `mkdir -p` if needed, then create the leaf with `mkdir` **without** `-p` so an existing path fails. On collision, new `<rand>` and retry. Never reuse or overwrite a sibling directory. Do not `ls`/`find` other siblings; only use the leaf you just created.
+Create the root with `mkdir -p` if needed, then create the leaf with `mkdir`
+**without** `-p` so an existing path fails. On collision, use a new `<rand>` and
+retry. Never reuse or overwrite a sibling directory.
 
 ## Stay in lane
 
-- Do not read, list, or search other users' homes, shared trees outside your job dir, `/etc` secrets, scheduler spool internals, or unrelated files under `$HOME`.
-- Do not pull back cluster data unrelated to this task; collect only from your job workdir.
-- Do not install packages, edit shell rc files, or change SSH/`authorized_keys` on the login node.
-- If a path is not needed to submit, monitor, or collect this job, do not open it.
+- Do not read, list, or search other attempt directories, `/etc` secrets, or
+  unrelated files under `$HOME`.
+- Do not pull back data unrelated to this task; collect only from your own job
+  directory.
+- Do not install packages or edit shell rc files.
+- If a path is not needed to run, monitor, or collect this job, do not open it.
+
+## Evidence
+
+The trusted runner records every job it launches: the submitted script, stdout,
+stderr, the native outputs, and an exit code. Those records are sealed when the
+attempt ends and are what the verifier reads. Do not try to fabricate them.

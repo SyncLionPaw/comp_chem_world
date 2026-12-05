@@ -15,6 +15,9 @@ ENV PATH="/opt/si-ox-runtime/bin:${PATH}"
 
 COPY wheels/ /opt/wheels/
 COPY requirements.lock.txt /tmp/requirements.lock
+COPY dedupe_lock.py /tmp/dedupe_lock.py
+RUN python /tmp/dedupe_lock.py /tmp/requirements.lock /opt/wheels \
+        "$(dpkg --print-architecture | sed 's/amd64/x86_64/; s/arm64/aarch64/')"
 RUN pip install --no-cache-dir --no-index --find-links=/opt/wheels --only-binary=:all: --require-hashes -r /tmp/requirements.lock \
     && rm -rf /opt/wheels
 

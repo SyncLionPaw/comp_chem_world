@@ -6,7 +6,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH="/root/.local/bin:/usr/local/bin:${PATH}"
 
 RUN apt-get update && \
-    apt-get install -y ca-certificates curl python3 python3-pip python3-venv ripgrep && \
+    apt-get install -y ca-certificates curl python3 python3-pip python3-venv ripgrep \
+        tmux asciinema && \
     rm -rf /var/lib/apt/lists/*
 
 COPY uv /usr/local/bin/uv

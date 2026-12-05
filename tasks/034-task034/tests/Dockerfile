@@ -2,7 +2,7 @@ FROM comp-chem-world-base
 WORKDIR /app
 COPY environment/assets/runtime/requirements.lock.txt environment/assets/runtime/package-provenance.json /opt/runtime/netfluids/
 COPY environment/assets/runtime/system-packages/ /tmp/netfluids-system-packages/
-RUN dpkg -i /tmp/netfluids-system-packages/*.deb && rm -rf /tmp/netfluids-system-packages
+RUN dpkg -i /tmp/netfluids-system-packages/*_$(dpkg --print-architecture).deb && rm -rf /tmp/netfluids-system-packages
 RUN python3 -m venv /opt/netfluids
 ENV PATH="/opt/netfluids/bin:${PATH}" OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 COPY environment/assets/runtime/wheels/ /tmp/netfluids-wheels/

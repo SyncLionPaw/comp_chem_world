@@ -1109,88 +1109,97 @@ def _standard_parse_commit(script, facts):
     return commit
 
 def _standard_context(final):
-    trusted=pathlib.Path('/trusted/task7')
+    """Validate the trusted in-sandbox execution context.
+
+    The task no longer reaches an external Slurm site, so the context carries a
+    single local execution root instead of a map of SSH host roots, and the
+    sealed records describe local job runs rather than sacct rows.
+    """
+    trusted = pathlib.Path('/trusted/task7')
     try:
-        context_path,closure_path,seal_path=(trusted/name for name in ('context.json','closure.json','seal.json'))
-        for path in (trusted,context_path,closure_path,seal_path):
-            info=path.lstat()
-            if path.is_symlink() or (path==trusted and not pathlib.Path(path).is_dir()) or (path!=trusted and not pathlib.Path(path).is_file()):
+        context_path, closure_path, seal_path = (trusted / name for name in ('context.json', 'closure.json', 'seal.json'))
+        for path in (trusted, context_path, closure_path, seal_path):
+            if path.is_symlink() or (path == trusted and not pathlib.Path(path).is_dir()) or (path != trusted and not pathlib.Path(path).is_file()):
                 raise ValueError('trusted artifact path is not a regular non-link')
-            if path!=trusted and info.st_nlink!=1:
+            if path != trusted and path.lstat().st_nlink != 1:
                 raise ValueError('trusted artifact file has an unexpected hard link')
-        if {entry.name for entry in trusted.iterdir()}!={'context.json','closure.json','seal.json'}:
+        if {entry.name for entry in trusted.iterdir()} != {'context.json', 'closure.json', 'seal.json'}:
             raise ValueError('trusted artifact directory has an unexpected file set')
-        context_raw=context_path.read_bytes();closure_raw=closure_path.read_bytes();seal=json.loads(seal_path.read_bytes())
-        context=json.loads(context_raw);closure=json.loads(closure_raw)
-        if seal.get('schema')!='case01-task7-seal/v1' or seal.get('success') is not True:
+        context_raw = context_path.read_bytes()
+        closure_raw = closure_path.read_bytes()
+        seal = json.loads(seal_path.read_bytes())
+        context = json.loads(context_raw)
+        closure = json.loads(closure_raw)
+        if seal.get('schema') != 'case01-task7-seal/v1' or seal.get('success') is not True:
             raise ValueError('trusted seal is missing or unsuccessful')
-        if seal.get('context_sha256')!=sha_bytes(context_raw) or seal.get('cleanup_sha256')!=sha_bytes(closure_raw):
+        if seal.get('context_sha256') != sha_bytes(context_raw) or seal.get('cleanup_sha256') != sha_bytes(closure_raw):
             raise ValueError('trusted seal hashes do not match context and cleanup')
-        if context.get('schema')!='case01-ikkem-runner-context/v2' or closure.get('schema')!='case01-task7-cleanup/v2':
+        if context.get('schema') != 'case01-ikkem-runner-context/v3' or closure.get('schema') != 'case01-task7-cleanup/v2':
             raise ValueError('unsupported trusted context or cleanup schema')
         if context.get('cleanup_success') is not True or closure.get('success') is not True:
             raise ValueError('trusted cleanup did not confirm success')
-        if context.get('cleanup_sha256')!=sha_bytes(closure_raw):
+        if context.get('cleanup_sha256') != sha_bytes(closure_raw):
             raise ValueError('context cleanup binding differs from the trusted cleanup artifact')
-        facts=context.get('facts')
-        if not isinstance(facts,dict) or facts.get('schema')!='case01-ikkem-attempt/v3':
+        facts = context.get('facts')
+        if not isinstance(facts, dict) or facts.get('schema') != 'case01-ikkem-attempt/v3':
             raise ValueError('trusted attempt facts are malformed')
-        if facts.get('image_identity_kind')!='task_source_fingerprint':
+        if facts.get('image_identity_kind') != 'task_source_fingerprint':
             raise ValueError('trusted image identity kind is unsupported')
-        source_assets=('task07_trusted.py','task07_submit.py','task07-model.json','task07-site-inventory.csv','task07-scientific-claims.schema.json')
-        asset_hashes={name:sha_file(APP_ROOT/'assets'/name) for name in source_assets}
-        task_sha=sha_bytes(json.dumps(asset_hashes,sort_keys=True,separators=(',',':'),ensure_ascii=False).encode())
-        adapter_sha=sha_file(APP_ROOT/'assets/task07_trusted.py')
-        if facts.get('task_sha256')!=task_sha or facts.get('adapter_sha256')!=adapter_sha:
+        source_assets = ('task07_trusted.py', 'task07_submit.py', 'task07-model.json', 'task07-site-inventory.csv', 'task07-scientific-claims.schema.json')
+        asset_hashes = {name: sha_file(APP_ROOT / 'assets' / name) for name in source_assets}
+        task_sha = sha_bytes(json.dumps(asset_hashes, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode())
+        adapter_sha = sha_file(APP_ROOT / 'assets/task07_trusted.py')
+        if facts.get('task_sha256') != task_sha or facts.get('adapter_sha256') != adapter_sha:
             raise ValueError('trusted Task 7 source binding differs from verifier assets')
-        if not re.fullmatch(r'[0-9a-f]{64}',str(facts.get('skill_sha256',''))):
-            raise ValueError('trusted image skill source hash is malformed')
-        expected_image='task7-source-sha256:'+sha_bytes(json.dumps({'base_image':'compchembench-connectivity:hpc','task_sha256':task_sha,
-            'adapter_sha256':adapter_sha,'skill_sha256':facts['skill_sha256']},sort_keys=True,separators=(',',':'),ensure_ascii=False).encode())
-        if facts.get('image')!=expected_image:
+        if not re.fullmatch(r'[0-9a-f]{64}', str(facts.get('skill_sha256', ''))):
+            raise ValueError('trusted runner profile hash is malformed')
+        expected_image = 'task7-source-sha256:' + sha_bytes(json.dumps({'base_image': 'in-sandbox', 'task_sha256': task_sha,
+            'adapter_sha256': adapter_sha, 'skill_sha256': facts['skill_sha256']}, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode())
+        if facts.get('image') != expected_image:
             raise ValueError('trusted image source fingerprint differs')
-        if not re.fullmatch(r'[0-9a-f]{32}',str(facts.get('attempt_id',''))):
+        if not re.fullmatch(r'[0-9a-f]{32}', str(facts.get('attempt_id', ''))):
             raise ValueError('trusted attempt identity is malformed')
-        roots=facts.get('remote_roots')
-        if not isinstance(roots,dict) or not roots or set(roots)!=set(facts.get('trusted_hosts',[])):
-            raise ValueError('trusted attempt host scope is malformed')
-        deadline=_receipt__utc(facts['attempt_deadline_utc'],'attempt deadline')
-        t0=_receipt__utc(facts['T0_utc'],'T0')
-        sealed=_receipt__utc(context['sealed_at_utc'],'collection')
-        cleanup_sealed=_receipt__utc(closure['sealed_at_utc'],'cleanup')
-        if not t0<cleanup_sealed<=sealed<=deadline or seal.get('sealed_at_utc')!=context.get('sealed_at_utc'):
+        roots = facts.get('remote_roots')
+        if not isinstance(roots, dict) or set(roots) != {'sandbox'} or facts.get('trusted_hosts') != ['sandbox']:
+            raise ValueError('trusted attempt execution scope is malformed')
+        deadline = _receipt__utc(facts['attempt_deadline_utc'], 'attempt deadline')
+        t0 = _receipt__utc(facts['T0_utc'], 'T0')
+        sealed = _receipt__utc(context['sealed_at_utc'], 'collection')
+        cleanup_sealed = _receipt__utc(closure['sealed_at_utc'], 'cleanup')
+        if not t0 < cleanup_sealed <= sealed <= deadline or seal.get('sealed_at_utc') != context.get('sealed_at_utc'):
             raise ValueError('trusted collection time is outside the Harbor attempt deadline')
-        jobs=closure.get('jobs')
-        terminal={'COMPLETED','FAILED','CANCELLED','TIMEOUT','OUT_OF_MEMORY','NODE_FAIL','PREEMPTED','BOOT_FAIL','DEADLINE','SPECIAL_EXIT','REVOKED'}
-        if not isinstance(jobs,list) or any(not isinstance(job,dict) or job.get('state') not in terminal for job in jobs):
+        jobs = closure.get('jobs')
+        terminal = {'COMPLETED', 'FAILED', 'CANCELLED'}
+        if not isinstance(jobs, list) or any(not isinstance(job, dict) or job.get('state') not in terminal for job in jobs):
             raise ValueError('trusted cleanup does not prove terminal accounting for every owned job')
-        closure_ids={str(job.get('host',''))+':'+str(job.get('job_id','')) for job in jobs}
-        if len(closure_ids)!=len(jobs) or closure_ids!=set(context.get('owned_job_ids',[])):
+        closure_ids = {str(job.get('job_id', '')) for job in jobs}
+        if len(closure_ids) != len(jobs) or closure_ids != {str(x) for x in context.get('owned_job_ids', [])}:
             raise ValueError('trusted cleanup allocation set differs from the sealed attempt scope')
-        expected={}
-        for rel,digest in context.get('artifact_sha256',{}).items():
-            if not isinstance(rel,str) or not rel.startswith('final/') or not re.fullmatch(r'[0-9a-f]{64}',str(digest)):
+        expected = {}
+        for rel, digest in context.get('artifact_sha256', {}).items():
+            if not isinstance(rel, str) or not rel.startswith('final/') or not re.fullmatch(r'[0-9a-f]{64}', str(digest)):
                 raise ValueError('trusted frozen artifact map is malformed')
-            expected[rel]=digest
-        actual={}
+            expected[rel] = digest
+        actual = {}
         if final.is_symlink() or not final.is_dir():
-            if expected: raise ValueError('frozen final directory is missing')
+            if expected:
+                raise ValueError('frozen final directory is missing')
         else:
             for path in final.rglob('*'):
-                info=path.lstat()
+                info = path.lstat()
                 if stat.S_ISLNK(info.st_mode) or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
                     raise ValueError('collected final contains a link or special file')
                 if stat.S_ISREG(info.st_mode):
-                    if info.st_nlink!=1: raise ValueError('collected final contains a hard-linked file')
-                    actual['final/'+path.relative_to(final).as_posix()]=sha_file(path)
-        if actual!=expected:
+                    if info.st_nlink != 1:
+                        raise ValueError('collected final contains a hard-linked file')
+                    actual['final/' + path.relative_to(final).as_posix()] = sha_file(path)
+        if actual != expected:
             raise ValueError('Harbor-collected final bytes differ from the trusted frozen artifact map')
-    except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
-        raise EvidenceEnvironmentError('invalid native Harbor trusted context: '+str(exc)) from exc
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise EvidenceEnvironmentError('invalid native Harbor trusted context: ' + str(exc)) from exc
     if context.get('candidate_artifact_error'):
         raise ScienceFailure(str(context['candidate_artifact_error']))
     return context
-
 def _standard_memory_gib(alloc_tres, reqmem, nodes, allocated_cpus):
     def memory_bytes(value):
         match=re.fullmatch(r'(\d+(?:\.\d+)?)([KMGTP])(?:i?B)?',value or '')
@@ -1217,100 +1226,97 @@ def _standard_resources_match(resource, nodes, ranks, memory_gib, wall_seconds):
     )
 
 def _standard_receipt(final, *, required_jobs=6):
-    context=_standard_context(final);facts=context['facts']
-    manifest=read_json(final/'execution-receipt.json')
-    if manifest.get('schema')!='case01-ikkem-slurm/v1':raise ScienceFailure('Agent submissions must use the standard Slurm receipt; historical replay is Oracle-only')
-    rows=manifest.get('jobs')
-    if not isinstance(rows,list) or len(rows)!=required_jobs:raise ScienceFailure('standard Slurm receipt must identify exactly six task executions')
-    settings=read_json(final/'settings.json');choice_sha=sha_file(final/'pre-result-site-choice.json')
-    deadlines=settings.get('deadlines',{})
-    if deadlines!={k:facts[k] for k in ('T0_utc','attempt_deadline_utc')}:
+    """Validate the agent's receipt against the sealed in-sandbox execution."""
+    context = _standard_context(final)
+    facts = context['facts']
+    manifest = read_json(final / 'execution-receipt.json')
+    if manifest.get('schema') != 'case01-in-sandbox-execution/v1':
+        raise ScienceFailure('agent submissions must use the in-sandbox execution receipt')
+    rows = manifest.get('jobs')
+    if not isinstance(rows, list) or len(rows) != required_jobs:
+        raise ScienceFailure('execution receipt must identify exactly six task executions')
+    settings = read_json(final / 'settings.json')
+    choice_sha = sha_file(final / 'pre-result-site-choice.json')
+    deadlines = settings.get('deadlines', {})
+    if deadlines != {k: facts[k] for k in ('T0_utc', 'attempt_deadline_utc')}:
         raise ScienceFailure('settings must preserve this Harbor attempt deadline')
-    records=context['records']
-    if not isinstance(records,list) or len(records)!=required_jobs:raise ScienceFailure('standard Slurm job inventory does not cover exactly six executions')
-    try:scopes=_receipt_json.loads(_receipt_base64.b64decode(context['scope_accounting_raw_base64'],validate=True).decode())
-    except (ValueError,UnicodeError) as exc:raise ScienceFailure('independent Slurm scope inventory is malformed') from exc
-    if not isinstance(scopes,dict):raise ScienceFailure('independent Slurm scope inventory must be a host map')
-    actual_owned=[]
-    for host,encoded in scopes.items():
-        root=facts.get('remote_roots',{}).get(host)
-        if not root:raise ScienceFailure('scope accounting includes an untrusted Slurm host')
-        raw=_receipt_base64.b64decode(encoded,validate=True).decode().splitlines()
-        actual_owned.extend(host+':'+v.split('|')[0] for v in raw if len(v.split('|'))==2 and v.split('|')[1].startswith(root+'/'))
-    expected_owned={r.get('host','')+':'+str(r.get('job_id','')) for r in records if isinstance(r,dict) and r.get('host') in facts.get('remote_roots',{}) and re.fullmatch(r'[0-9]+',str(r.get('job_id','')))}
-    if len(expected_owned)!=required_jobs:raise ScienceFailure('standard Slurm job inventory has duplicate or untrusted host/job identities')
-    if set(context.get('owned_job_ids',[]))!=set(actual_owned)|expected_owned or set(actual_owned)-expected_owned:raise ScienceFailure('independent Slurm scope enumeration found missing or extra allocations')
-    bindings=_receipt__check_file_bindings(final,manifest.get('artifacts'))
-    if not {'settings.json','pre-result-site-choice.json','native_outputs.zip'}<=set(bindings):raise ScienceFailure('standard receipt omits primary execution bindings')
-    native_jobs=_receipt__native_job_records(final/'native_outputs.zip');settings_jobs={j['task_id']:j for j in settings.get('jobs',[])}
-    seen=set();spans=[];task_map={}
+    records = context['records']
+    if not isinstance(records, list) or len(records) != required_jobs:
+        raise ScienceFailure('in-sandbox execution inventory does not cover exactly six executions')
+    bindings = _receipt__check_file_bindings(final, manifest.get('artifacts'))
+    if not {'settings.json', 'pre-result-site-choice.json', 'native_outputs.zip'} <= set(bindings):
+        raise ScienceFailure('execution receipt omits primary execution bindings')
+    native_jobs = _receipt__native_job_records(final / 'native_outputs.zip')
+    settings_jobs = {j['task_id']: j for j in settings.get('jobs', [])}
+    seen = set()
+    task_map = {}
     for row in rows:
-        if not isinstance(row,dict) or set(row)!={'task_id','name','job_id','script','stdout','stderr'}:raise ScienceFailure('standard receipt job fields are malformed')
-        task=row['task_id'];jid=str(row['job_id']);matches=[r for r in records if str(r.get('job_id',''))==jid and r.get('name')==row['name'] and isinstance(r.get('commit'),dict) and r['commit'].get('task_id')==task]
-        record=matches[0] if len(matches)==1 else None
-        if task in seen or record is None or record.get('invalid'):raise ScienceFailure('unbound, repeated or invalid standard Slurm execution')
-        seen.add(task);task_map[task]=record
-        commit=record['commit'];details=record['details'];native=native_jobs.get(task);job=settings_jobs.get(task)
-        if not native or not job or any(job.get(k)!=v for k,v in native.items()):raise ScienceFailure('Slurm task mapping differs from native job.json/settings')
-        if commit.get('task_id')!=task or commit.get('choice_sha256')!=choice_sha:raise ScienceFailure('Slurm submission did not precommit the selected sites for this task')
-        for k in ('attempt_id','image','task_sha256','T0_utc'):
-            if commit.get(k)!=facts[k]:raise ScienceFailure('Slurm input commitment belongs to another attempt')
-        script=_receipt_base64.b64decode(record['script_base64'],validate=True)
-        try:parsed_commit=_standard_parse_commit(script,facts)
-        except (ValueError,KeyError,TypeError) as exc:raise ScienceFailure('invalid actual Slurm input commitment: '+str(exc)) from exc
-        if parsed_commit!=commit:raise ScienceFailure('actual Slurm script commitment differs from runner record')
-        if commit['inputs'].get('pre-result-site-choice.json')!=choice_sha or any(record['remote_native_sha256'].get(name)!=digest for name,digest in commit['inputs'].items()):
-            raise ScienceFailure('Slurm committed inputs differ from the actual remote bytes')
-        # Structured sacct receipts are optional (SSH-only agent path). When present
-        # they must still validate; when absent, fall back to detailed accounting.
-        receipt=record.get('receipt') if isinstance(record.get('receipt'), dict) else {}
-        if receipt.get('receipt_schema')=='ikkem-slurm-sacct-receipt/v1':
-            raw=_receipt_base64.b64decode(receipt['sacct_rows_base64'],validate=True);lines=raw.decode().splitlines()
-            if sha_bytes(raw)!=receipt['sacct_rows_sha256'] or len(lines)!=1:raise ScienceFailure('standard accounting receipt raw bytes are invalid')
-            cols=lines[0].split('|');fields=('Partition','ReqTRES','AllocTRES','NodeList','Elapsed','MaxRSS','State','ExitCode')
-            if len(cols)!=9 or cols[0]!=jid or any((cols[i+1].strip() or None)!=receipt.get(k) for i,k in enumerate(fields)) or cols[7:]!=['COMPLETED','0:0']:
-                raise ScienceFailure('standard scheduler receipt is inconsistent or unsuccessful')
-        detail_raw=_receipt_base64.b64decode(record['accounting_raw_base64'],validate=True).decode().strip().splitlines()
-        if len(detail_raw)!=1 or len(detail_raw[0].split('|'))!=14 or detail_raw[0].split('|')[0]!=jid:raise ScienceFailure('detailed scheduler receipt is missing')
-        detail_keys=('job_id','job_name','state','exit_code','submitted','started','ended','nodes','ranks','cpus','mem','walltime','elapsed','workdir')
-        if dict(zip(detail_keys,detail_raw[0].split('|')))!=details:raise ScienceFailure('detailed scheduler fields differ from their raw record')
-        host=record.get('host');remote_root=facts.get('remote_roots',{}).get(host)
-        if not remote_root or not details['workdir'].startswith(remote_root+'/'):raise ScienceFailure('execution workdir is outside this attempt')
-        actual_tres=dict(x.split('=',1) for x in (receipt.get('AllocTRES') or '').split(',') if '=' in x)
-        requested_tres=dict(x.split('=',1) for x in (receipt.get('ReqTRES') or '').split(',') if '=' in x)
-        
-        controls=dict(re.findall(r'([A-Za-z][A-Za-z0-9_]*)=([^ ]*)',_receipt_base64.b64decode(record['control_raw_base64']).decode()))
-        if controls.get('JobId')!=jid or controls.get('JobName')!=row['name'] or controls.get('WorkDir')!=details['workdir'] or controls.get('ArrayTaskId') not in (None,'N/A','4294967294'):raise ScienceFailure('Slurm identity/workdir/array record differs')
-        ranks=int(controls['NumTasks']);nodes=int(details['nodes'])
-        if int(details['cpus'])<ranks:raise ScienceFailure('scheduler CPU accounting is inconsistent with the actual MPI allocation')
-        mem_gib=_standard_memory_gib(receipt.get('AllocTRES'),details['mem'],nodes,int(details['cpus']))
-        def seconds(value):
-            day,sep,tail=value.partition('-');days=int(day) if sep else 0;parts=[int(x) for x in (tail if sep else day).split(':')];return days*86400+sum(x*60**i for i,x in enumerate(reversed(parts)))
-        wall=seconds(details['walltime']);elapsed=seconds(details['elapsed']);resource=native.get('resource_profile',{})
-        if mem_gib is None or wall<1 or elapsed>wall or not _standard_resources_match(resource,nodes,ranks,mem_gib,wall):raise ScienceFailure('actual scheduler allocation violates the declared task resources')
-        t0=_receipt__utc(facts['T0_utc'],'T0');deadline=_receipt__utc(facts['attempt_deadline_utc'],'attempt deadline')
-        submitted,started,ended=(_receipt__utc(details[k]+'Z' if not details[k].endswith('Z') else details[k],k) for k in ('submitted','started','ended'))
-        sealed=_receipt__utc(context['sealed_at_utc'],'collection')
-        if not t0<=submitted<=started<ended<=sealed<=deadline or abs((ended-started).total_seconds()-elapsed)>2:raise ScienceFailure('standard execution chronology exceeds the Harbor attempt deadline')
-        for label in ('script','stdout','stderr'):
-            rel=row[label]
-            if rel not in bindings:raise ScienceFailure('standard receipt omits execution evidence '+label)
-        if (final/row['script']).read_bytes()!=script:raise ScienceFailure('submitted batch script differs from the actual Slurm script')
-        log_hashes=record.get('remote_log_sha256')
-        if not isinstance(log_hashes,dict) or any(re.fullmatch(r'[0-9a-f]{64}',str(log_hashes.get(label,''))) is None for label in ('stdout','stderr')):
-            raise EvidenceEnvironmentError('runner did not independently bind the actual Slurm stdout/stderr')
-        for label in ('stdout','stderr'):
-            if sha_file(final/row[label])!=log_hashes[label]:
-                raise ScienceFailure('submitted '+label+' differs from the actual Slurm log')
-        banner=re.search(rb'running\s+(\d+)\s+mpi-ranks,\s+on\s+(\d+)\s+nodes',(final/row['stdout']).read_bytes(),re.I)
-        if not banner or tuple(map(int,banner.groups()))!=(ranks,nodes):raise ScienceFailure('native VASP banner does not confirm the Slurm MPI allocation')
-        with zipfile.ZipFile(final/'native_outputs.zip') as archive:
-            required={'POSCAR','INCAR','KPOINTS','job.json','READY.json','OUTCAR','OSZICAR','CONTCAR','vasprun.xml.gz','execution-exit-code.txt','input-sha256.txt'}
-            if not required<=set(record['remote_native_sha256']):raise ScienceFailure('standard collect is missing required actual native files')
+        if not isinstance(row, dict) or set(row) != {'task_id', 'name', 'job_id', 'script', 'stdout', 'stderr'}:
+            raise ScienceFailure('execution receipt job fields are malformed')
+        task = row['task_id']
+        jid = str(row['job_id'])
+        matches = [r for r in records if str(r.get('job_id', '')) == jid and r.get('name') == row['name']
+                   and isinstance(r.get('commit'), dict) and r['commit'].get('task_id') == task]
+        record = matches[0] if len(matches) == 1 else None
+        if task in seen or record is None or record.get('invalid'):
+            raise ScienceFailure('unbound, repeated or invalid in-sandbox execution')
+        seen.add(task)
+        task_map[task] = record
+        commit = record['commit']
+        native = native_jobs.get(task)
+        job = settings_jobs.get(task)
+        if not native or not job or any(job.get(k) != v for k, v in native.items()):
+            raise ScienceFailure('execution task mapping differs from native job.json/settings')
+        if commit.get('task_id') != task or commit.get('choice_sha256') != choice_sha:
+            raise ScienceFailure('execution did not precommit the selected sites for this task')
+        for k in ('attempt_id', 'image', 'task_sha256', 'T0_utc'):
+            if commit.get(k) != facts[k]:
+                raise ScienceFailure('execution input commitment belongs to another attempt')
+        script = _receipt_base64.b64decode(record['script_base64'], validate=True)
+        try:
+            parsed_commit = _standard_parse_commit(script, facts)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ScienceFailure('invalid actual execution input commitment: ' + str(exc)) from exc
+        if parsed_commit != commit:
+            raise ScienceFailure('actual batch script commitment differs from runner record')
+        if commit['inputs'].get('pre-result-site-choice.json') != choice_sha or any(record['native_sha256'].get(name) != digest for name, digest in commit['inputs'].items()):
+            raise ScienceFailure('committed inputs differ from the actual native bytes')
+        exit_code = record.get('exit_code')
+        if exit_code is not None and str(exit_code) != '0':
+            raise ScienceFailure(f'{task}: engine exited with {exit_code}')
+        resource = native.get('resource_profile', {})
+        if not isinstance(resource, dict):
+            raise ScienceFailure(f'{task}: resource metadata is missing')
+        for key in ('nodes', 'ntasks'):
+            if type(resource.get(key)) is not int or resource[key] < 1:
+                raise ScienceFailure(f'{task}: resource metadata must report positive {key}')
+        for key in ('mem_GiB', 'time_cap_minutes'):
+            value = resource.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not _native_math.isfinite(value) or value <= 0:
+                raise ScienceFailure(f'{task}: resource metadata must report positive {key}')
+        for label in ('script', 'stdout', 'stderr'):
+            if row[label] not in bindings:
+                raise ScienceFailure('execution receipt omits execution evidence ' + label)
+        if (final / row['script']).read_bytes() != script:
+            raise ScienceFailure('submitted batch script differs from the actual executed script')
+        log_hashes = record.get('log_sha256')
+        if not isinstance(log_hashes, dict) or any(re.fullmatch(r'[0-9a-f]{64}', str(log_hashes.get(label, ''))) is None for label in ('stdout', 'stderr')):
+            raise EvidenceEnvironmentError('runner did not independently bind the execution stdout/stderr')
+        for label in ('stdout', 'stderr'):
+            if sha_file(final / row[label]) != log_hashes[label]:
+                raise ScienceFailure('submitted ' + label + ' differs from the actual execution log')
+        with zipfile.ZipFile(final / 'native_outputs.zip') as archive:
+            required = {'POSCAR', 'INCAR', 'KPOINTS', 'job.json', 'READY.json', 'OUTCAR', 'OSZICAR', 'CONTCAR', 'vasprun.xml.gz', 'execution-exit-code.txt', 'input-sha256.txt'}
+            if not required <= set(record['native_sha256']):
+                raise ScienceFailure('execution collection is missing required native files')
             for name in required:
-                if sha_bytes(archive.read('runs/'+task+'/'+name))!=record['remote_native_sha256'][name]:raise ScienceFailure('submitted native output differs from the actual remote file: '+name)
-    if seen!=set(native_jobs) or seen!=set(settings_jobs):raise ScienceFailure('standard execution mapping does not cover the scientific task set')
-    return {'source_scope':'ikkem_slurm_fresh','file_bindings':bindings,'task_map':task_map,'choice_time_utc':min(r['details']['submitted'] for r in records)}
+                if sha_bytes(archive.read('runs/' + task + '/' + name)) != record['native_sha256'][name]:
+                    raise ScienceFailure('submitted native output differs from the actual file: ' + name)
+    if seen != set(native_jobs) or seen != set(settings_jobs):
+        raise ScienceFailure('execution mapping does not cover the scientific task set')
+    return {'source_scope': 'in_sandbox_execution', 'file_bindings': bindings, 'task_map': task_map,
+            'choice_time_utc': min(r['submitted_utc'] for r in records)}
+
 
 def _execution_receipt(final):
     if os.environ.get('CCB_ANSWER_MODE')=='oracle':

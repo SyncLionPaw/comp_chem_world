@@ -12,7 +12,7 @@ RUN test "$(dpkg --print-architecture)" = amd64 \
  && dpkg -i ./*.deb \
  && dpkg-query -W libgomp1 libgfortran5 libstdc++6 \
  && python3 -m venv /opt/science \
- && /opt/science/bin/pip install --no-index --find-links=/tmp/vendor-wheels --only-binary=:all: numpy==2.5.4 scipy==1.18.1 ase==3.29.0 quippy-ase==0.10.3 matplotlib==3.11.2 networkx==3.7 f90wrap==0.3.0 contourpy==1.4.0 cycler==0.12.1 fonttools==4.67.0 kiwisolver==1.5.0 packaging==26.3 pillow==13.0.0 pyparsing==3.3.3 python-dateutil==2.9.0.post0 pyyaml==6.0.3 six==1.17.0 typing-extensions==4.16.0 \
+ && /opt/science/bin/pip install --no-index --find-links=/tmp/vendor-wheels --only-binary=:all: numpy==2.5.4 scipy==1.18.1 ase==3.29.0 quippy-ase==0.10.3 matplotlib==3.11.2 networkx==3.7 f90wrap==0.3.0 contourpy==1.4.0 cycler==0.12.1 fonttools==4.67.0 kiwisolver==1.5.1 packaging==26.3 pillow==13.0.0 pyparsing==3.3.3 python-dateutil==2.9.0.post0 pyyaml==6.0.3 six==1.17.0 typing-extensions==4.16.0 \
  && /opt/science/bin/pip check \
  && rm -rf /tmp/vendor-wheels /tmp/system-packages
 
