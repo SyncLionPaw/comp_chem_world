@@ -90,10 +90,13 @@ def main():
             result = subprocess.run(['bash', str(root / 'tests' / 'test.sh'), *sys.argv[1:]], env=environment)
             return result.returncode
     except Exception as error:
-        for name in ('reward.txt', 'reward.json'):
-            (logs / name).unlink(missing_ok=True)
-        report = {'status': 'ENV_INVALID', 'scientific_status': 'UNRANKABLE', 'reward': None, 'eligible_for_success_ranking': False, 'message': str(error)}
-        (logs / 'verify.json').write_text(json.dumps(report, indent=2) + '\n')
+        # Harbor needs a finite numeric reward from every path; an evaluator-side
+        # failure scores 0 and records why instead of deleting the reward files.
+        (logs / 'reward.txt').write_text('0.0\n')
+        (logs / 'reward.json').write_text(json.dumps({'reward': 0.0, 'reason': str(error)}) + '\n')
+        report = {'status': 'ENV_INVALID', 'scientific_status': 'UNRANKABLE', 'reward': 0.0,
+                  'eligible_for_success_ranking': False, 'reason': str(error), 'message': str(error)}
+        (logs / 'verification.json').write_text(json.dumps(report, indent=2) + '\n')
         print(str(error), file=sys.stderr)
         return 2
 

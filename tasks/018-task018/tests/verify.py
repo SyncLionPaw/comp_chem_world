@@ -951,7 +951,7 @@ def main():
     except CandidateError as e:
         return emit('FAIL',0,str(e),1)
     except Exception as e:
-        return emit('ENV_INVALID',None,str(e),2)
+        return emit('ENV_INVALID',0.0,str(e),2)
     try:
         verify_output_bytes(manifest,files)
         validate_md_native(manifest,ctx.get('evidence_mode'))
@@ -963,7 +963,7 @@ def main():
     except (KeyError,TypeError,IndexError,AttributeError,ValueError) as e:
         return emit('FAIL',0,f'candidate schema/native evidence malformed: {e}',1)
     except Exception as e:
-        return emit('ENV_INVALID',None,f'trusted scoring dependency or evaluator failure: {e}',2)
+        return emit('ENV_INVALID',0.0,f'trusted scoring dependency or evaluator failure: {e}',2)
 
 def emit(status,reward,reason,code):
     LOGS.mkdir(parents=True,exist_ok=True)
@@ -972,8 +972,11 @@ def emit(status,reward,reason,code):
         c=json.loads(CONTEXT.read_text()); result['evidence_mode']=c.get('evidence_mode')
     except Exception: pass
     (LOGS/'verification.json').write_text(json.dumps(result,indent=2,allow_nan=False)+'\n')
-    if reward is not None: (LOGS/'reward.txt').write_text(f'{reward:.1f}\n')
-    else: (LOGS/'reward.txt').unlink(missing_ok=True)
+    # Harbor requires a finite numeric reward; an evaluator-side failure scores 0
+    # rather than leaving no reward file at all.
+    score = reward if reward is not None else 0.0
+    (LOGS/'reward.txt').write_text(f'{score:.1f}\n')
+    (LOGS/'reward.json').write_text(json.dumps({'reward': score}) + '\n')
     print(json.dumps(result,indent=2,allow_nan=False))
     return code
 

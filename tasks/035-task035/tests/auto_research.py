@@ -176,7 +176,11 @@ def main():
     if 'reward' in report:
         (logs / 'reward.txt').write_text(str(report['reward']) + '\n')
     elif report['status'] == 'REVIEW_REQUIRED':
-        (logs / 'reward.json').write_text('{}\n')
+        # Harbor needs a finite number even when scoring waits on a human review.
+        (logs / 'reward.txt').write_text('0.0\n')
+        (logs / 'reward.json').write_text(
+            json.dumps({'reward': 0.0, 'reason': 'independent scientific review is pending'}) + '\n'
+        )
     print(json.dumps({'status': report['status'], 'science_validated': report['science_validated']}))
     return rc
 

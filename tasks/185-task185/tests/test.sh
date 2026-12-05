@@ -23,8 +23,7 @@ artifact_score=d.get('artifact_score','missing')
 reviewed=(d.get('status') in {'PASS','FAIL'} and d.get('overall_science_status')==d.get('status')
           and reward==(1 if d.get('status')=='PASS' else 0) and d.get('human_review_required') is False)
 pending=(d.get('status')=='REVIEW_REQUIRED' and d.get('overall_science_status')=='INCONCLUSIVE'
-         and reward is None and isinstance(d.get('review_request'),dict))
-if expected is None or d.get('candidate_status') not in expected or d.get('score_kind')!='open_research_evidence':
+         and reward is None and isinstance(d.get('review_request'),dict))if expected is None or d.get('candidate_status') not in expected or d.get('score_kind')!='open_research_evidence':
     raise SystemExit(2)
 if rc==2:
     if d.get('status')=='ENV_INVALID' and reward is None:
@@ -50,6 +49,9 @@ fi
 import json,sys
 d=json.load(open(sys.argv[1],encoding='utf-8'))
 if type(d.get('reward')) in (int,float): open(sys.argv[2],'w',encoding='ascii').write(f"{float(d['reward']):.2f}\n")
-elif d.get('status')=='REVIEW_REQUIRED': open(sys.argv[3],'w',encoding='ascii').write('{}\n')
+elif d.get('status')=='REVIEW_REQUIRED':
+    # Harbor needs a finite number even while an independent review is pending.
+    open(sys.argv[2],'w',encoding='ascii').write('0.00\n')
+    open(sys.argv[3],'w',encoding='ascii').write('{"reward": 0.0, "reason": "independent review pending"}\n')
 PY
 exit "$rc"
