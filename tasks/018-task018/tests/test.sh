@@ -12,8 +12,9 @@ rc=$?
 if [ "$rc" -gt 1 ]; then
     # An evaluator-side failure still needs a finite numeric reward: Harbor reads
     # reward.txt/reward.json and aborts the whole trial when neither exists.
+    # reward.json must hold numbers only -- Harbor rejects any string value in it.
     printf '0.0\n' > "$LOGS_DIR/reward.txt" 2>/dev/null || true
-    printf '{"reward": 0.0, "reason": "scorer environment failure"}\n' > "$LOGS_DIR/reward.json" 2>/dev/null || true
+    printf '{"reward": 0.0}\n' > "$LOGS_DIR/reward.json" 2>/dev/null || true
     if ! grep -Eq '"status"[[:space:]]*:[[:space:]]*"ENV_INVALID"' "$LOGS_DIR/verification.json" 2>/dev/null; then
         printf '%s\n' '{"status":"ENV_INVALID","reason":"Scorer entrypoint or trusted evaluator environment failure"}' > "$LOGS_DIR/verification.json" || true
     fi
@@ -22,7 +23,7 @@ if [ "$rc" -gt 1 ]; then
 fi
 if [ ! -s "$LOGS_DIR/verification.json" ]; then
     printf '0.0\n' > "$LOGS_DIR/reward.txt" 2>/dev/null || true
-    printf '{"reward": 0.0, "reason": "scorer emitted no report"}\n' > "$LOGS_DIR/reward.json" 2>/dev/null || true
+    printf '{"reward": 0.0}\n' > "$LOGS_DIR/reward.json" 2>/dev/null || true
     printf '%s\n' '{"status":"ENV_INVALID","reason":"Scorer exited without a verification report"}' > "$LOGS_DIR/verification.json" || true
     cat "$LOGS_DIR/verification.json" 2>/dev/null || true
     exit 2

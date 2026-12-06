@@ -175,8 +175,10 @@ def main():
     (logs / 'verification.json').write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + '\n')
     if 'reward' in report:
         (logs / 'reward.txt').write_text(str(report['reward']) + '\n')
-    elif report['status'] == 'REVIEW_REQUIRED':
-        (logs / 'reward.json').write_text('{}\n')
+    else:
+        # Harbor needs a finite numeric reward from every path and parses
+        # reward.json first, so record a zero there instead of an empty object.
+        (logs / 'reward.json').write_text('{"reward": 0.0}\n')
     print(json.dumps({'status': report['status'], 'science_validated': report['science_validated']}))
     return rc
 

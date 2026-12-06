@@ -33,8 +33,12 @@ except Exception as exc:
 if rc==1: (d/'reward.txt').write_text('0\n')
 if os.environ.get('BENCH20_HARBOR_AUDIT') == '1' and rc in (0,1):
  score=obj['automatic_audit_score'] if rc == 0 else 0
- (d/'reward.json').write_text(json.dumps({'automatic_audit_score':score},allow_nan=False,sort_keys=True)+'\n')
+ (d/'reward.json').write_text(json.dumps({'reward':score},allow_nan=False,sort_keys=True)+'\n')
  (d/'reward.txt').write_text(f'{score:.6f}\n')
+elif rc==2:
+ # Harbor aborts a trial whose verifier leaves no reward file, so an
+ # environment failure still scores a finite zero.
+ (d/'reward.json').write_text(json.dumps({'reward':0.0},allow_nan=False,sort_keys=True)+'\n')
 sys.exit(rc)
 PYWRAP
 exit $?

@@ -23,7 +23,8 @@ artifact_score=d.get('artifact_score','missing')
 reviewed=(d.get('status') in {'PASS','FAIL'} and d.get('overall_science_status')==d.get('status')
           and reward==(1 if d.get('status')=='PASS' else 0) and d.get('human_review_required') is False)
 pending=(d.get('status')=='REVIEW_REQUIRED' and d.get('overall_science_status')=='INCONCLUSIVE'
-         and reward is None and isinstance(d.get('review_request'),dict))if expected is None or d.get('candidate_status') not in expected or d.get('score_kind')!='open_research_evidence':
+         and reward is None and isinstance(d.get('review_request'),dict))
+if expected is None or d.get('candidate_status') not in expected or d.get('score_kind')!='open_research_evidence':
     raise SystemExit(2)
 if rc==2:
     if d.get('status')=='ENV_INVALID' and reward is None:

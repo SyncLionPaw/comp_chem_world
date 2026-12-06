@@ -93,7 +93,9 @@ def main():
         # Harbor needs a finite numeric reward from every path; an evaluator-side
         # failure scores 0 and records why instead of deleting the reward files.
         (logs / 'reward.txt').write_text('0.0\n')
-        (logs / 'reward.json').write_text(json.dumps({'reward': 0.0, 'reason': str(error)}) + '\n')
+        # Harbor parses reward.json first and rejects any non-numeric value in it,
+        # so keep the reason in verification.json and only a number here.
+        (logs / 'reward.json').write_text(json.dumps({'reward': 0.0}) + '\n')
         report = {'status': 'ENV_INVALID', 'scientific_status': 'UNRANKABLE', 'reward': 0.0,
                   'eligible_for_success_ranking': False, 'reason': str(error), 'message': str(error)}
         (logs / 'verification.json').write_text(json.dumps(report, indent=2) + '\n')
