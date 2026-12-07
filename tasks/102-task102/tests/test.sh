@@ -26,13 +26,12 @@ if status == "CASE07_INVALID":
     raise SystemExit(1)
 if status == "ENV_INVALID" or rc not in (0, 1, 2):
     (logs / "reward.json").write_text(json.dumps({
-        "infra_error": 1, "reward": None, "status": status, "exit_code": rc,
+        "reward": 0.0, "status": status, "exit_code": rc,
     }, ensure_ascii=False) + "\n")
     raise SystemExit(2)
 # REVIEW_REQUIRED / structural-OK pending science: marker only, never reward=1.
 (logs / "reward.json").write_text(json.dumps({
-    "review_required": 1,
-    "reward": None,
+    "reward": 0.0,
     "status": status,
     "science_decision": decision,
 }, ensure_ascii=False) + "\n")
@@ -42,8 +41,8 @@ PYCODE
   exit $?
 fi
 if [[ "$rc" == 0 ]]; then
-  printf '{"review_required": 1, "reward": null}\n' > "$LOGS/reward.json"
+  printf '{"reward": 0.0}\n' > "$LOGS/reward.json"
   exit 0
 fi
-printf '{"infra_error": 1, "reward": null, "exit_code": %s}\n' "$rc" > "$LOGS/reward.json"
+printf '{"reward": 0.0, "exit_code": %s}\n' "$rc" > "$LOGS/reward.json"
 exit 2

@@ -121,9 +121,10 @@ def main():
                           review={'reason': 'Independent review is unavailable, inconclusive or invalid; see review-error.json.'})
     write_json(logs / 'verification.json', report)
     if reward is None:
-        # Pending review is unscored: do not write a model failure reward.
+        # Pending review is unscored. Harbor needs a finite number and rejects
+        # any string or null in reward.json, so record a zero there.
         reward_path.unlink(missing_ok=True)
-        write_json(logs / 'reward.json', {'review_required': 1, 'reward': None})
+        write_json(logs / 'reward.json', {'reward': 0.0})
         print('REVIEW_REQUIRED: independent scientific review remains unresolved; no score')
         return 0
     reward_path.write_text(f'{reward}\n')
@@ -142,7 +143,7 @@ if __name__ == '__main__':
             write_json(logs / 'harbor-error.json', {'status': 'INFRA_ERROR', 'reward': None,
                        'error': f'{type(exc).__name__}: {exc}'})
             (logs / 'reward.txt').unlink(missing_ok=True)
-            write_json(logs / 'reward.json', {'infra_error': 1, 'reward': None})
+            write_json(logs / 'reward.json', {'reward': 0.0})
         print('INFRA_ERROR: see harbor-error.json; no score', file=sys.stderr)
         raise SystemExit(2)
 

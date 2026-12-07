@@ -152,15 +152,15 @@ def main():
                     except Exception:
                         report = {}
                 report.setdefault('status', 'ENV_INVALID')
-                report['reward'] = None
+                report['reward'] = 0.0
                 report['eligible_for_success_ranking'] = False
                 report_path.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
-                (logs / 'reward.json').write_text(json.dumps({'env_invalid': 1, 'reward': None}) + '\n', encoding='ascii')
+                (logs / 'reward.json').write_text(json.dumps({'reward': 0.0}) + '\n', encoding='ascii')
             return result.returncode
     except Exception as error:
-        report = {'status': 'ENV_INVALID', 'scientific_status': 'UNRANKABLE', 'reward': None, 'eligible_for_success_ranking': False, 'message': str(error)}
+        report = {'status': 'ENV_INVALID', 'scientific_status': 'UNRANKABLE', 'reward': 0.0, 'eligible_for_success_ranking': False, 'message': str(error)}
         (logs / 'verify.json').write_text(json.dumps(report, indent=2) + '\n')
-        (logs / 'reward.json').write_text(json.dumps({'env_invalid': 1, 'reward': None}) + '\n', encoding='ascii')
+        (logs / 'reward.json').write_text(json.dumps({'reward': 0.0}) + '\n', encoding='ascii')
         print(str(error), file=sys.stderr)
         return 2
 
